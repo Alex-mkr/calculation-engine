@@ -67,7 +67,13 @@ services:
       - server
     environment:
       NODE_ENV: development
-      NEXT_PUBLIC_API_BASE: http://localhost:8080
+      # Empty base ⇒ the client emits same-origin URLs (e.g. /v1/variables)
+      # which Next.js's dev server proxies to the server container via the
+      # rewrite in client/next.config.ts. This avoids the cross-origin CORS
+      # preflight against the Go backend, which (intentionally) has no CORS
+      # middleware and requires tenancy headers on every method.
+      NEXT_PUBLIC_API_BASE: ""
+      NEXT_PUBLIC_API_PROXY_DESTINATION: http://server:8080
     ports:
       - "3000:3000"
     volumes:

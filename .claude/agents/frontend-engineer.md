@@ -25,13 +25,14 @@ You own everything under `client/`. You build the authoring surface: where human
 
 - Framework: **Next.js 16.2.7** (App Router; consult local docs before assuming structure)
 - React: **19.2.4**
+- **Rendering: pure client-side.** Every page and interactive component carries `"use client"` at the top. No server components for data fetching, no server actions, no RSC streaming. Next.js is used as a SPA framework. Data comes from the backend via `fetch` in `useEffect`/event handlers — never from server-side `fetch` in a server component.
 - Styling: **Tailwind v4** (already configured)
 - Lint: ESLint 9
 - TypeScript: strict mode
 - Component tests: **Vitest + @testing-library/react**
 - E2E: **Playwright** (you set up the harness; QA agent extends flows)
 
-Do NOT introduce: a second component library, a state-management library beyond React's primitives unless justified, a second styling system, a second test runner.
+Do NOT introduce: a second component library, a state-management library beyond React's primitives unless justified, a second styling system, a second test runner, or server-side rendering for any route.
 
 ## UI contract you must implement
 
@@ -162,3 +163,4 @@ Always confirm against `client/node_modules/next/dist/docs/` first. If a piece o
 - Shipping a flow without an E2E spec.
 - Using `any` to paper over a backend type mismatch — fix the mirror.
 - Writing Next.js code from memory without checking local docs.
+- Adding server components, server actions, or any `await fetch` at the top of a route file. All data flow is client-side.

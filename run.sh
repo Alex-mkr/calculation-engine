@@ -44,6 +44,24 @@ require_go() {
 # Used by the e2e block as both an explicit call and a trap handler.
 dev_down() { "${DEV_COMPOSE[@]}" down >/dev/null; }
 
+# wait_for_url polls $1 until it returns HTTP 200 or $2 seconds pass.
+# Used between `docker compose up` and Playwright so the spec doesn't race
+# the client/server boot sequence.
+wait_for_url() {
+    local url=$1
+    local timeout=${2:-60}
+    local i=0
+    while [ "$i" -lt "$timeout" ]; do
+        if curl -fsS -o /dev/null -m 2 "$url" 2>/dev/null; then
+            return 0
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+    err "timed out waiting for $url to become ready after ${timeout}s"
+    return 1
+}
+
 cmd_test() {
     require_docker
     require_go
@@ -67,6 +85,10 @@ cmd_test() {
         bold "== e2e (playwright vs dev stack)"
         "${DEV_COMPOSE[@]}" up -d --build
         trap dev_down EXIT INT TERM
+        # Both server and client must be answering before Playwright fires its
+        # first navigation, otherwise the suite flakes on cold-boot builds.
+        wait_for_url "http://localhost:8080/readyz" 120
+        wait_for_url "http://localhost:3000/" 120
         ( cd client && npx playwright test )
         dev_down
         trap - EXIT INT TERM

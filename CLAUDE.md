@@ -59,6 +59,7 @@ A configuration-driven service that lets non-developers define **arithmetic form
 | Concern | Pick |
 |---|---|
 | Framework | Next.js **16.2.7** (App Router) |
+| Rendering | **Pure client-side.** Every page/component is `"use client"`. No server components, no server actions. Next.js is used as a SPA framework. |
 | UI | React **19.2.4** |
 | Styling | Tailwind CSS **v4** |
 | Lint | ESLint **9** |
