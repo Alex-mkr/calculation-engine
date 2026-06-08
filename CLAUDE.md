@@ -8,9 +8,11 @@ This document is loaded into every Claude Code session in this repo. Read it bef
 
 ## 1. What this project is
 
+> **Hard compliance gate:** every change MUST comply with `BUSINESS_CASE.md` at repo root. It is the highest-priority document — read it before anything else. If a requirement, design, or implementation conflicts with the business case, the business case wins; stop and reconcile before proceeding.
+
 A configuration-driven service that lets non-developers define **arithmetic formulas** and **nested conditional rules** through a UI, and lets other systems compute results by sending a payload of variables over an API.
 
-**Authoritative spec:** `README.md` at repo root. It defines functional requirements (FR-1..FR-22), non-functional requirements, the domain model, expression-language semantics, persistence schema, API surfaces, and open questions. If anything in this CLAUDE.md contradicts `README.md`, the README wins — fix this file.
+**Authoritative spec:** `SPEC.md` at repo root. It defines functional requirements (FR-1..FR-22), non-functional requirements, the domain model, expression-language semantics, persistence schema, API surfaces, and open questions. If anything in this CLAUDE.md contradicts `SPEC.md`, the SPEC wins — fix this file.
 
 **Two API surfaces in one process:**
 - **Configuration API** (`/v1/...`) — internal, used by the Next.js authoring client. CRUD, validate, publish.
@@ -76,7 +78,7 @@ A configuration-driven service that lets non-developers define **arithmetic form
 ```
 calculation-engine/
 ├── CLAUDE.md                    ← you are here
-├── README.md                    ← authoritative product/technical spec
+├── SPEC.md                      ← authoritative product/technical spec
 ├── Makefile                     ← top-level command surface
 ├── .env.example                 ← copy to .env for local dev
 ├── docker-compose.dev.yml       ← dev orchestration (hot reload, exposed ports)
@@ -155,7 +157,7 @@ If you cannot test a change (e.g. external dependency, infra), say so explicitly
 ## 7. Workflow rules (apply in every session)
 
 ### Before changing code
-- Re-read the relevant section of `README.md`. The spec is detailed and authoritative.
+- Re-read the relevant section of `SPEC.md`. The spec is detailed and authoritative.
 - Re-read the relevant agent file under `.claude/agents/`.
 - If the change spans backend + frontend, plan with the **engineering-manager** agent first.
 
@@ -219,7 +221,7 @@ Ports (dev):
 
 ## 10. Spec gaps to track
 
-`README.md` §18 lists open questions. Until product confirms, default behavior:
+`SPEC.md` §18 lists open questions. Until product confirms, default behavior:
 
 - `IN` = contains-any-of; `IS` = contains-all-of (single value → exact contains).
 - Enum input on evaluate: prefer **value** match; fall back to **key** resolution; if a string is ambiguously both, prefer value and emit a warning in the trace.
@@ -232,7 +234,7 @@ Surface any product decision that changes these as a CLAUDE.md update.
 
 ## 11. Where to look
 
-- **Spec:** `README.md`
+- **Spec:** `SPEC.md`
 - **Workflows:** `docs/WORKFLOWS.md`
 - **Agent charters:** `.claude/agents/*.md`
 - **Client-specific rules:** `client/CLAUDE.md` → `client/AGENTS.md` (Next.js 16 warning)
