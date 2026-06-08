@@ -169,20 +169,20 @@ func ValidateUpdate(req *UpdateRequest, existing *domain.VariableDef) []FieldErr
 
 func validateKey(key, path string) []FieldError {
 	if key == "" {
-		return []FieldError{{Path: path, Code: CodeInvalidKey, Message: "key is required"}}
+		return []FieldError{{Path: path, Code: CodeInvalidKey, Message: "Key is required. Use snake_case: lowercase letters, digits, and underscores, starting with a letter (e.g. \"my_variable\")."}}
 	}
 	if utf8.RuneCountInString(key) > maxKeyLen {
 		return []FieldError{{
 			Path:    path,
 			Code:    CodeInvalidKey,
-			Message: fmt.Sprintf("key length %d exceeds maximum %d", utf8.RuneCountInString(key), maxKeyLen),
+			Message: fmt.Sprintf("Key is %d characters long; maximum is %d. Use snake_case (e.g. \"my_variable\").", utf8.RuneCountInString(key), maxKeyLen),
 		}}
 	}
 	if !keyRegex.MatchString(key) {
 		return []FieldError{{
 			Path:    path,
 			Code:    CodeInvalidKey,
-			Message: "key must match ^[a-z][a-z0-9_]{0,62}$",
+			Message: fmt.Sprintf("Key %q is invalid. Use snake_case: lowercase letters, digits, and underscores, starting with a letter (e.g. \"my_variable\"). Max 63 characters.", key),
 		}}
 	}
 	return nil
@@ -191,13 +191,13 @@ func validateKey(key, path string) []FieldError {
 func validateName(name, path string) []FieldError {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
-		return []FieldError{{Path: path, Code: CodeInvalidName, Message: "name is required"}}
+		return []FieldError{{Path: path, Code: CodeInvalidName, Message: "Name is required (1–200 characters)."}}
 	}
 	if utf8.RuneCountInString(trimmed) > maxNameLen {
 		return []FieldError{{
 			Path:    path,
 			Code:    CodeInvalidName,
-			Message: fmt.Sprintf("name length %d exceeds maximum %d", utf8.RuneCountInString(trimmed), maxNameLen),
+			Message: fmt.Sprintf("Name is %d characters; maximum is %d.", utf8.RuneCountInString(trimmed), maxNameLen),
 		}}
 	}
 	return nil
@@ -205,13 +205,13 @@ func validateName(name, path string) []FieldError {
 
 func validateType(t domain.VarType, path string) []FieldError {
 	if t == "" {
-		return []FieldError{{Path: path, Code: CodeInvalidType, Message: "type is required"}}
+		return []FieldError{{Path: path, Code: CodeInvalidType, Message: "Type is required. Choose one of: \"string\", \"float\", \"array_string\", or \"record_list\"."}}
 	}
 	if !t.IsValid() {
 		return []FieldError{{
 			Path:    path,
 			Code:    CodeInvalidType,
-			Message: "type must be one of: string, float, array_string, record_list",
+			Message: fmt.Sprintf("Type %q is not supported. Choose one of: \"string\", \"float\", \"array_string\", or \"record_list\".", string(t)),
 		}}
 	}
 	return nil
@@ -227,14 +227,14 @@ func validateRecordList(vt domain.VarType, isEnum bool, fields []FieldDTO, baseP
 			errs = append(errs, FieldError{
 				Path:    "isEnum",
 				Code:    CodeEnumOnRecordList,
-				Message: "record_list variables cannot be enumerated",
+				Message: "record_list variables cannot be enumerated. Uncheck \"is enum\" or change the type.",
 			})
 		}
 		if len(fields) == 0 {
 			errs = append(errs, FieldError{
 				Path:    basePath,
 				Code:    CodeFieldsRequired,
-				Message: "record_list variable requires at least one field",
+				Message: "record_list variables require at least one field. Add a field with a key (e.g. \"amount\") and a type (\"string\" or \"float\").",
 			})
 			return errs
 		}
@@ -243,14 +243,14 @@ func validateRecordList(vt domain.VarType, isEnum bool, fields []FieldDTO, baseP
 			path := fmt.Sprintf("%s[%d]", basePath, i)
 			trimmed := strings.TrimSpace(f.Key)
 			if trimmed == "" {
-				errs = append(errs, FieldError{Path: path + ".key", Code: CodeInvalidFieldKey, Message: "field key is required"})
+				errs = append(errs, FieldError{Path: path + ".key", Code: CodeInvalidFieldKey, Message: "Field key is required. Use snake_case (e.g. \"amount\")."})
 			} else if !fieldKeyRegex.MatchString(trimmed) {
-				errs = append(errs, FieldError{Path: path + ".key", Code: CodeInvalidFieldKey, Message: "field key must match ^[a-z][a-z0-9_]{0,62}$"})
+				errs = append(errs, FieldError{Path: path + ".key", Code: CodeInvalidFieldKey, Message: fmt.Sprintf("Field key %q is invalid. Use snake_case: lowercase letters, digits, and underscores, starting with a letter.", trimmed)})
 			} else if prev, ok := seen[trimmed]; ok {
 				errs = append(errs, FieldError{
 					Path:    path + ".key",
 					Code:    CodeDuplicateFieldKey,
-					Message: fmt.Sprintf("field key %q duplicates fields[%d].key", trimmed, prev),
+					Message: fmt.Sprintf("Field key %q is already used at fields[%d]. Each field needs a unique key.", trimmed, prev),
 				})
 			} else {
 				seen[trimmed] = i
@@ -259,36 +259,34 @@ func validateRecordList(vt domain.VarType, isEnum bool, fields []FieldDTO, baseP
 				errs = append(errs, FieldError{
 					Path:    path + ".type",
 					Code:    CodeInvalidFieldType,
-					Message: "field type must be 'string' or 'float'",
+					Message: fmt.Sprintf("Field type %q is not supported. Choose \"string\" or \"float\".", string(f.Type)),
 				})
 			}
 		}
 		return errs
 	}
-	// Non-record_list: forbid fields.
 	if len(fields) > 0 {
 		return []FieldError{{
 			Path:    basePath,
 			Code:    CodeFieldsNotAllowed,
-			Message: "fields are only allowed when type is record_list",
+			Message: "Fields are only allowed when type is \"record_list\". Remove the fields array or change the type to \"record_list\".",
 		}}
 	}
 	return nil
 }
 
 func validateEnumConsistency(vt domain.VarType, isEnum bool, options []OptionDTO, path string) []FieldError {
-	// record_list never participates in enum.
 	if vt == domain.VarTypeRecordList {
 		if isEnum || len(options) > 0 {
-			return []FieldError{{Path: path, Code: CodeOptionsNotAllowed, Message: "record_list variables cannot have enum options"}}
+			return []FieldError{{Path: path, Code: CodeOptionsNotAllowed, Message: "record_list variables cannot have enum options. Remove options and uncheck \"is enum\"."}}
 		}
 		return nil
 	}
 	if isEnum && len(options) == 0 {
-		return []FieldError{{Path: path, Code: CodeEmptyEnum, Message: "enum variable requires at least one option"}}
+		return []FieldError{{Path: path, Code: CodeEmptyEnum, Message: "Enum variables require at least one option. Add an option with a label (key) and a value, or uncheck \"is enum\"."}}
 	}
 	if !isEnum && len(options) > 0 {
-		return []FieldError{{Path: path, Code: CodeOptionsNotAllowed, Message: "options are only allowed when isEnum is true"}}
+		return []FieldError{{Path: path, Code: CodeOptionsNotAllowed, Message: "Options are only allowed when \"is enum\" is enabled. Either enable \"is enum\" or remove the options array."}}
 	}
 	return nil
 }
@@ -309,18 +307,18 @@ func validateOptions(vt domain.VarType, isEnum bool, options []OptionDTO, basePa
 
 		trimmedKey := strings.TrimSpace(opt.Key)
 		if trimmedKey == "" {
-			errs = append(errs, FieldError{Path: path + ".key", Code: CodeInvalidOptionKey, Message: "option key is required"})
+			errs = append(errs, FieldError{Path: path + ".key", Code: CodeInvalidOptionKey, Message: "Option label is required."})
 		} else if utf8.RuneCountInString(trimmedKey) > maxOptionKeyLen {
 			errs = append(errs, FieldError{
 				Path:    path + ".key",
 				Code:    CodeInvalidOptionKey,
-				Message: fmt.Sprintf("option key length exceeds maximum %d", maxOptionKeyLen),
+				Message: fmt.Sprintf("Option label is too long (max %d characters).", maxOptionKeyLen),
 			})
 		} else if prev, ok := seenKeys[trimmedKey]; ok {
 			errs = append(errs, FieldError{
 				Path:    path + ".key",
 				Code:    CodeDuplicateOptionKey,
-				Message: fmt.Sprintf("option key %q duplicates options[%d].key", trimmedKey, prev),
+				Message: fmt.Sprintf("Option label %q is already used at options[%d]. Each label must be unique.", trimmedKey, prev),
 			})
 		} else {
 			seenKeys[trimmedKey] = i
@@ -330,7 +328,7 @@ func validateOptions(vt domain.VarType, isEnum bool, options []OptionDTO, basePa
 			errs = append(errs, FieldError{
 				Path:    path + ".value",
 				Code:    CodeOptionValueType,
-				Message: fmt.Sprintf("option value type does not match variable type %q", vt),
+				Message: optionValueTypeMessage(vt, opt.Value),
 			})
 			continue
 		}
@@ -347,7 +345,7 @@ func validateOptions(vt domain.VarType, isEnum bool, options []OptionDTO, basePa
 			errs = append(errs, FieldError{
 				Path:    path + ".value",
 				Code:    CodeDuplicateOptionValue,
-				Message: fmt.Sprintf("option value duplicates options[%d].value", prev),
+				Message: fmt.Sprintf("Option value duplicates options[%d].value. Each option needs a unique value.", prev),
 			})
 		} else {
 			seenValues[canon] = i
@@ -367,22 +365,63 @@ func validateDefault(vt domain.VarType, def any, present bool, path string) []Fi
 		return nil
 	}
 	if vt == domain.VarTypeRecordList {
-		// Defaults on record_list don't make sense — collections are supplied
-		// in the payload, never declared as a default.
 		return []FieldError{{
 			Path:    path,
 			Code:    CodeDefaultType,
-			Message: "record_list variables cannot have a default value",
+			Message: "record_list variables cannot have a default value. Records are supplied in the request payload.",
 		}}
 	}
 	if !valueMatchesType(vt, def) {
 		return []FieldError{{
 			Path:    path,
 			Code:    CodeDefaultType,
-			Message: fmt.Sprintf("default value type does not match variable type %q", vt),
+			Message: defaultTypeMessage(vt, def),
 		}}
 	}
 	return nil
+}
+
+// expectedTypeHint renders a human-friendly hint for a declared variable type.
+// Used by both default-value and option-value error messages so the operator
+// always sees the same vocabulary.
+func expectedTypeHint(vt domain.VarType) string {
+	switch vt {
+	case domain.VarTypeString:
+		return "a string (e.g. \"premium\")"
+	case domain.VarTypeFloat:
+		return "a number (e.g. 1.5 or 200)"
+	case domain.VarTypeArrayString:
+		return "an array of strings (e.g. [\"gold\", \"vip\"])"
+	case domain.VarTypeRecordList:
+		return "an array of objects with declared fields"
+	}
+	return string(vt)
+}
+
+func gotTypeHint(v any) string {
+	switch v.(type) {
+	case string:
+		return "a string"
+	case float64, int, int32, int64:
+		return "a number"
+	case bool:
+		return "a boolean"
+	case []any:
+		return "an array"
+	case map[string]any:
+		return "an object"
+	case nil:
+		return "null"
+	}
+	return "an unsupported value"
+}
+
+func defaultTypeMessage(vt domain.VarType, v any) string {
+	return fmt.Sprintf("Default value does not match the variable's type. Expected %s; got %s.", expectedTypeHint(vt), gotTypeHint(v))
+}
+
+func optionValueTypeMessage(vt domain.VarType, v any) string {
+	return fmt.Sprintf("Option value does not match the variable's type. Expected %s; got %s.", expectedTypeHint(vt), gotTypeHint(v))
 }
 
 // valueMatchesType reports whether v can serve as the value of a variable of

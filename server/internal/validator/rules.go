@@ -135,32 +135,28 @@ func validateFormula(expr string, registry map[string]domain.VariableDef, path s
 			errs = append(errs, FieldError{
 				Path:    path,
 				Code:    CodeUnknownVariable,
-				Message: fmt.Sprintf("variable %q not in registry", ref),
+				Message: fmt.Sprintf("Variable %q is not in this rule's registry. Add it to the rule's variables before referencing it in the formula.", ref),
 			})
 			continue
 		}
-		// array_string and string variables cannot appear in arithmetic formulas
-		// (only in conditions via IN/IS and ==).
 		if vd.Type == domain.VarTypeArrayString {
 			errs = append(errs, FieldError{
 				Path:    path,
 				Code:    CodeOperatorNotAllowed,
-				Message: fmt.Sprintf("variable %q is array_string; cannot be used in arithmetic formula", ref),
+				Message: fmt.Sprintf("Variable %q is an array_string and cannot be used in arithmetic. Use it in a condition with IN or IS instead.", ref),
 			})
 		} else if vd.Type == domain.VarTypeString {
 			errs = append(errs, FieldError{
 				Path:    path,
 				Code:    CodeOperatorNotAllowed,
-				Message: fmt.Sprintf("variable %q is string; cannot be used in arithmetic formula", ref),
+				Message: fmt.Sprintf("Variable %q is a string and cannot be used in arithmetic. Use it in a condition with == or != instead.", ref),
 			})
 		} else if vd.Type == domain.VarTypeRecordList {
-			// record_list is only valid as the first arg of an aggregate; bare
-			// references in non-aggregate formulas are rejected.
 			if !engine.ContainsAggregate(expr) {
 				errs = append(errs, FieldError{
 					Path:    path,
 					Code:    CodeOperatorNotAllowed,
-					Message: fmt.Sprintf("variable %q is record_list; can only be used in aggregate functions", ref),
+					Message: fmt.Sprintf("Variable %q is a record_list and can only be used inside aggregate functions (SUM, AVERAGE, MIN, MAX, SUMIFS, AVERAGEIFS, MINIFS, MAXIFS).", ref),
 				})
 			}
 		}
@@ -211,9 +207,8 @@ func validateComparison(cmp domain.Comparison, registry map[string]domain.Variab
 		errs = append(errs, FieldError{
 			Path:    path + ".left",
 			Code:    CodeUnknownVariable,
-			Message: fmt.Sprintf("variable %q not in registry", varKey),
+			Message: fmt.Sprintf("Variable %q is not in this rule's registry. Add it to the rule's variables before referencing it in the condition.", varKey),
 		})
-		// Can't do operator/type checks without the variable definition.
 		return errs
 	}
 
@@ -277,18 +272,17 @@ func validateOperatorForType(op string, vt domain.VarType, varKey, path string) 
 			return []FieldError{{
 				Path:    path,
 				Code:    CodeOperatorNotAllowed,
-				Message: fmt.Sprintf("operator %q is not valid for string variable %q; use == or !=", op, varKey),
+				Message: fmt.Sprintf("Operator %q is not valid for string variable %q. Use == or !=.", op, varKey),
 			}}
 		}
 	case domain.VarTypeFloat:
 		switch op {
 		case "==", "!=", "<", "<=", ">", ">=":
-			// valid
 		default:
 			return []FieldError{{
 				Path:    path,
 				Code:    CodeOperatorNotAllowed,
-				Message: fmt.Sprintf("operator %q is not valid for float variable %q", op, varKey),
+				Message: fmt.Sprintf("Operator %q is not valid for float variable %q. Use ==, !=, <, <=, >, or >=.", op, varKey),
 			}}
 		}
 	case domain.VarTypeArrayString:
@@ -296,14 +290,14 @@ func validateOperatorForType(op string, vt domain.VarType, varKey, path string) 
 			return []FieldError{{
 				Path:    path,
 				Code:    CodeOperatorNotAllowed,
-				Message: fmt.Sprintf("operator %q is not valid for array_string variable %q; use IN or IS", op, varKey),
+				Message: fmt.Sprintf("Operator %q is not valid for array_string variable %q. Use IN (matches any of) or IS (contains all of).", op, varKey),
 			}}
 		}
 	case domain.VarTypeRecordList:
 		return []FieldError{{
 			Path:    path,
 			Code:    CodeOperatorNotAllowed,
-			Message: fmt.Sprintf("variable %q is record_list; cannot be used in a condition directly", varKey),
+			Message: fmt.Sprintf("Variable %q is a record_list and cannot be used directly in a condition. Use it inside an aggregate function (SUMIFS, MINIFS, …) that returns a number, then compare that number.", varKey),
 		}}
 	}
 	return nil
@@ -318,38 +312,34 @@ func validateLiteralType(lit any, vd domain.VariableDef, path string) []FieldErr
 			return []FieldError{{
 				Path:    path,
 				Code:    CodeTypeError,
-				Message: fmt.Sprintf("comparison literal for string variable %q must be a string, got %T", vd.Key, lit),
+				Message: fmt.Sprintf("Comparison literal for string variable %q must be a string. Wrap it in quotes (e.g. \"premium\").", vd.Key),
 			}}
 		}
-		// Enum membership check.
 		if vd.IsEnum && len(vd.Options) > 0 {
 			if !isEnumValue(lit, vd.Options) {
 				return []FieldError{{
 					Path:    path,
 					Code:    CodeEnumValueNotInSet,
-					Message: fmt.Sprintf("literal %q is not a valid option value for enum variable %q", lit, vd.Key),
+					Message: fmt.Sprintf("Literal %q is not one of the declared options for enum variable %q. Allowed values: %s.", lit, vd.Key, enumOptionList(vd.Options)),
 				}}
 			}
 		}
 	case domain.VarTypeFloat:
-		// Accept numeric literals (float64 and int from JSON).
 		switch lit.(type) {
 		case float64, int, int32, int64:
-			// valid
 		default:
 			return []FieldError{{
 				Path:    path,
 				Code:    CodeTypeError,
-				Message: fmt.Sprintf("comparison literal for float variable %q must be numeric, got %T", vd.Key, lit),
+				Message: fmt.Sprintf("Comparison literal for float variable %q must be numeric (e.g. 1.5).", vd.Key),
 			}}
 		}
-		// Enum membership check.
 		if vd.IsEnum && len(vd.Options) > 0 {
 			if !isEnumValue(lit, vd.Options) {
 				return []FieldError{{
 					Path:    path,
 					Code:    CodeEnumValueNotInSet,
-					Message: fmt.Sprintf("literal %v is not a valid option value for enum variable %q", lit, vd.Key),
+					Message: fmt.Sprintf("Literal %v is not one of the declared options for enum variable %q. Allowed values: %s.", lit, vd.Key, enumOptionList(vd.Options)),
 				}}
 			}
 		}
@@ -365,6 +355,21 @@ func isEnumValue(lit any, opts []domain.EnumOption) bool {
 		}
 	}
 	return false
+}
+
+// enumOptionList renders the option values as a human-readable list for error
+// messages — `"premium", "standard"` for strings, `130, 110, 100` for numbers.
+func enumOptionList(opts []domain.EnumOption) string {
+	parts := make([]string, len(opts))
+	for i, opt := range opts {
+		switch v := opt.Value.(type) {
+		case string:
+			parts[i] = fmt.Sprintf("%q", v)
+		default:
+			parts[i] = fmt.Sprintf("%v", v)
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // optionValuesEqualForValidator compares a comparison literal to an option value

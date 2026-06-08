@@ -22,6 +22,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -147,12 +148,24 @@ func (h *DefinitionsHandler) create(w http.ResponseWriter, r *http.Request) {
 
 	var fieldErrs []api.FieldError
 	if req.Key == "" {
-		fieldErrs = append(fieldErrs, api.FieldError{Path: "key", Code: "MISSING_FIELD", Message: "key is required"})
+		fieldErrs = append(fieldErrs, api.FieldError{
+			Path:    "key",
+			Code:    "MISSING_FIELD",
+			Message: "Key is required. Use snake_case: lowercase letters, digits, and underscores, starting with a letter (e.g. \"vehicle_premium\").",
+		})
 	} else if !defKeyRegex.MatchString(req.Key) {
-		fieldErrs = append(fieldErrs, api.FieldError{Path: "key", Code: "INVALID_KEY", Message: "key must match ^[a-z][a-z0-9_]{0,62}$"})
+		fieldErrs = append(fieldErrs, api.FieldError{
+			Path:    "key",
+			Code:    "INVALID_KEY",
+			Message: fmt.Sprintf("Key %q is invalid. Use snake_case: lowercase letters, digits, and underscores, starting with a letter (e.g. \"vehicle_premium\"). Max 63 characters.", req.Key),
+		})
 	}
 	if strings.TrimSpace(req.Name) == "" {
-		fieldErrs = append(fieldErrs, api.FieldError{Path: "name", Code: "MISSING_FIELD", Message: "name is required"})
+		fieldErrs = append(fieldErrs, api.FieldError{
+			Path:    "name",
+			Code:    "MISSING_FIELD",
+			Message: "Name is required (1–200 characters).",
+		})
 	}
 	if len(fieldErrs) > 0 {
 		api.WriteValidationFailed(w, fieldErrs)
@@ -166,7 +179,7 @@ func (h *DefinitionsHandler) create(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
-			api.WriteConflict(w, api.CodeDuplicateKey, "definition with this key already exists")
+			api.WriteConflict(w, api.CodeDuplicateKey, fmt.Sprintf("A definition with key %q already exists. Choose a different key.", req.Key))
 			return
 		}
 		api.WriteInternal(w, err)

@@ -193,11 +193,11 @@ describe("list — positive", () => {
 // ─── Negative ─────────────────────────────────────────────────────────────────
 
 describe("create — negative", () => {
-  it("returns rule_company_required when companyId is empty", async () => {
+  it("defaults companyId to \"default\" when the caller sends an empty string (SPA single-tenant mode)", async () => {
     const c = freshClient();
     const r = await c.create({ companyId: "", name: "X" });
-    expect(r.error?.code).toBe("rule_company_required");
-    expect(r.data).toBeUndefined();
+    expect(r.error).toBeUndefined();
+    expect(r.data?.companyId).toBe("default");
   });
 
   it("returns rule_name_required when name is empty", async () => {

@@ -139,7 +139,6 @@ describe("RulesPage — create flow", () => {
     await waitFor(() => expect(screen.queryByTestId("rules-loading")).toBeNull());
     // Open create modal.
     await user.click(screen.getByTestId("create-rule-btn"));
-    await user.type(screen.getByTestId("create-rule-company-input"), "acme");
     await user.type(screen.getByTestId("create-rule-name-input"), "New Rule");
     await user.click(screen.getByTestId("create-rule-submit"));
     // Modal should close.
@@ -162,14 +161,17 @@ describe("RulesPage — create flow", () => {
       publish: vi.fn(),
       evaluate: vi.fn(),
       create: vi.fn().mockResolvedValue({
-        error: { code: "rule_duplicate_name", message: "duplicate", errors: [] },
+        error: {
+          code: "VALIDATION_FAILED",
+          message: "request failed validation",
+          errors: [{ path: "name", code: "INVALID_NAME", message: "Name is invalid." }],
+        },
       }),
     };
     mockPush.mockClear();
     render(<RulesPage client={client} />);
     await waitFor(() => expect(screen.queryByTestId("rules-loading")).toBeNull());
     await user.click(screen.getByTestId("create-rule-btn"));
-    await user.type(screen.getByTestId("create-rule-company-input"), "acme");
     await user.type(screen.getByTestId("create-rule-name-input"), "Dup");
     await user.click(screen.getByTestId("create-rule-submit"));
     await waitFor(() =>

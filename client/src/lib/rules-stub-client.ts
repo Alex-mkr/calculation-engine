@@ -122,8 +122,10 @@ export class RulesStubClient implements RulesClient {
       return err("NOT_FOUND", "localStorage unavailable");
     }
 
-    const companyId = req.companyId.trim();
-    if (!companyId) return err("rule_company_required", "companyId is required");
+    // The SPA is single-tenant; the modal sends companyId="" and the real
+    // backend reads it from the request header. The stub falls back to a
+    // fixed "default" so localStorage-backed tests still get a usable value.
+    const companyId = req.companyId.trim() || "default";
 
     const name = req.name.trim();
     if (!name) return err("rule_name_required", "name is required");

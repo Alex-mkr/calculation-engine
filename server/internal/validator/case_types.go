@@ -74,7 +74,7 @@ func ValidateCaseTypeUpdate(req *CaseTypeUpdateRequest, existingKey string) []Fi
 		errs = append(errs, FieldError{
 			Path:    "key",
 			Code:    CodeImmutableField,
-			Message: fmt.Sprintf("key is immutable; cannot change from %q to %q", existingKey, req.Key),
+			Message: fmt.Sprintf("Key is immutable. The case type's key is %q and cannot be changed (you sent %q).", existingKey, req.Key),
 		})
 	}
 
@@ -98,25 +98,25 @@ func validateCaseTypeValues(values []CaseTypeValueDTO, basePath string) []FieldE
 			errs = append(errs, FieldError{
 				Path:    path + ".varKey",
 				Code:    CodeInvalidVarKey,
-				Message: "varKey is required",
+				Message: "Variable key is required. Match an existing variable's key (e.g. \"region\").",
 			})
 		} else if utf8.RuneCountInString(trimmedKey) > maxKeyLen {
 			errs = append(errs, FieldError{
 				Path:    path + ".varKey",
 				Code:    CodeInvalidVarKey,
-				Message: fmt.Sprintf("varKey length %d exceeds maximum %d", utf8.RuneCountInString(trimmedKey), maxKeyLen),
+				Message: fmt.Sprintf("Variable key is %d characters; maximum is %d.", utf8.RuneCountInString(trimmedKey), maxKeyLen),
 			})
 		} else if !keyRegex.MatchString(trimmedKey) {
 			errs = append(errs, FieldError{
 				Path:    path + ".varKey",
 				Code:    CodeInvalidVarKey,
-				Message: "varKey must match ^[a-z][a-z0-9_]{0,62}$",
+				Message: fmt.Sprintf("Variable key %q is invalid. Use snake_case: lowercase letters, digits, and underscores, starting with a letter.", trimmedKey),
 			})
 		} else if prev, ok := seen[trimmedKey]; ok {
 			errs = append(errs, FieldError{
 				Path:    path + ".varKey",
 				Code:    CodeDuplicateVarKey,
-				Message: fmt.Sprintf("varKey %q duplicates values[%d].varKey", trimmedKey, prev),
+				Message: fmt.Sprintf("Variable key %q is already used at values[%d]. Each key must appear at most once.", trimmedKey, prev),
 			})
 		} else {
 			seen[trimmedKey] = i
@@ -127,26 +127,37 @@ func validateCaseTypeValues(values []CaseTypeValueDTO, basePath string) []FieldE
 			errs = append(errs, FieldError{
 				Path:    path + ".valueType",
 				Code:    CodeInvalidValueType,
-				Message: fmt.Sprintf("valueType must be one of: float, string, bool, array_string; got %q", v.ValueType),
+				Message: fmt.Sprintf("Value type %q is not supported. Choose one of: \"float\", \"string\", \"bool\", or \"array_string\".", v.ValueType),
 			})
-			// Can't type-check the value without a valid type; skip.
 			continue
 		}
 
-		// Type-check the value.
 		if v.Value == nil {
-			// null is allowed — it means "no value set"; skip further checks.
 			continue
 		}
 		if !caseTypeValueMatchesType(v.ValueType, v.Value) {
 			errs = append(errs, FieldError{
 				Path:    path + ".value",
 				Code:    CodeValueTypeMismatch,
-				Message: fmt.Sprintf("value type does not match declared valueType %q", v.ValueType),
+				Message: fmt.Sprintf("Value does not match the declared type. Expected %s; got %s.", caseTypeExpectedHint(v.ValueType), gotTypeHint(v.Value)),
 			})
 		}
 	}
 	return errs
+}
+
+func caseTypeExpectedHint(vt string) string {
+	switch vt {
+	case "string":
+		return "a string"
+	case "float":
+		return "a number"
+	case "bool":
+		return "a boolean (true / false)"
+	case "array_string":
+		return "an array of strings"
+	}
+	return vt
 }
 
 // caseTypeValueMatchesType checks whether v is compatible with the given valueType string.
