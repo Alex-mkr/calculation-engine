@@ -1,0 +1,8 @@
+# External Integration API handlers (public, used by other Mekari systems).
+# Exactly three endpoints per README §14.2 / FR-21:
+#   GET   /v1/integration/rules
+#   GET   /v1/integration/rules/{key}
+#   POST  /v1/integration/rules/{key}/evaluate
+#
+# This surface is consumer-facing. Adding/renaming/removing a field is a breaking
+# change — coordinate with engineering-manager + version the surface, don't just edit.

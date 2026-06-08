@@ -1,0 +1,8 @@
+tmp/
+internal/db/gen/
+*_test.go
+test/
+.air.toml
+.git/
+.idea/
+.vscode/

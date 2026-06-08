@@ -1,0 +1,15 @@
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  cmd = "go build -o ./tmp/server ./cmd/server"
+  bin = "./tmp/server"
+  include_ext = ["go", "sql"]
+  exclude_dir = ["tmp", "test", "internal/db/gen"]
+  delay = 500
+
+[log]
+  time = true
+
+[misc]
+  clean_on_exit = true

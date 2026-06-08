@@ -1,0 +1,7 @@
+# Tenancy enforcement.
+#
+# - middleware extracts company_id from the authenticated request and puts it on the context
+# - DAL helpers refuse to build a SELECT/UPDATE/DELETE without company_id in the WHERE
+# - never read company_id from a request body (CLAUDE.md §7, §9)
+#
+# Every new query is a tenancy review surface; every new handler is a tenancy review surface.

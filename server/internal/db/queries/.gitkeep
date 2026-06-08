@@ -1,0 +1,9 @@
+# SQL query files for sqlc live here.
+#
+# One file per aggregate, e.g.:
+#   variables.sql
+#   definitions.sql
+#   case_types.sql
+#
+# After editing, run `make sqlc` from the repo root to regenerate Go code in
+# server/internal/db/gen/. Do not edit gen/ by hand.

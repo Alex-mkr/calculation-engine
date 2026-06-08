@@ -1,0 +1,83 @@
+# Dev orchestration: hot reload, exposed ports, source bind-mounts.
+# `make dev` runs this.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: calc-postgres-dev
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-calc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-calc}
+      POSTGRES_DB: ${POSTGRES_DB:-calculation_engine_dev}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data-dev:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-calc} -d ${POSTGRES_DB:-calculation_engine_dev}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    image: migrate/migrate:v4.17.1
+    container_name: calc-migrate-dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./server/migrations:/migrations:ro
+    command:
+      - -path=/migrations
+      - -database=postgres://${POSTGRES_USER:-calc}:${POSTGRES_PASSWORD:-calc}@postgres:5432/${POSTGRES_DB:-calculation_engine_dev}?sslmode=disable
+      - up
+    restart: "no"
+
+  server:
+    build:
+      context: ./server
+      target: dev
+    container_name: calc-server-dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: dev
+      LOG_LEVEL: debug
+      HTTP_PORT: "8080"
+      HTTP_REQUEST_TIMEOUT: 30s
+      DATABASE_URL: postgres://${POSTGRES_USER:-calc}:${POSTGRES_PASSWORD:-calc}@postgres:5432/${POSTGRES_DB:-calculation_engine_dev}?sslmode=disable
+      MAX_RULE_TREE_DEPTH: "32"
+      MAX_RULE_TREE_NODES: "1000"
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./server:/src
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+
+  client:
+    build:
+      context: ./client
+      target: dev
+    container_name: calc-client-dev
+    depends_on:
+      - server
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_API_BASE: http://localhost:8080
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./client:/app
+      - client-node-modules:/app/node_modules
+      - client-next-cache:/app/.next
+
+volumes:
+  postgres-data-dev:
+  go-mod-cache:
+  go-build-cache:
+  client-node-modules:
+  client-next-cache:

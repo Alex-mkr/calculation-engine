@@ -1,0 +1,14 @@
+# Configuration API handlers (internal, used by the Next.js client).
+# Endpoints per README §14.1:
+#   POST  /v1/variables
+#   GET   /v1/variables
+#   PUT   /v1/variables/{id}
+#   POST  /v1/definitions
+#   GET   /v1/definitions/{id}
+#   PUT   /v1/definitions/{id}/draft
+#   POST  /v1/definitions/{id}/validate
+#   POST  /v1/definitions/{id}/publish
+#   *     /v1/case-types
+#
+# Every handler must enforce tenancy via the tenancy package — company_id from the
+# authenticated caller, never from the request body.

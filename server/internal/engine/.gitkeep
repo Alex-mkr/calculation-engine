@@ -1,0 +1,11 @@
+# The expression engine wrapper + rule-tree walker.
+#
+# - compile.go      normalizes {var}->vars["var"] and ^->exponent op (README §8, §9 step 1-2)
+# - evaluate.go     recursive walk of RuleNode (README §11)
+# - decimal_ops.go  shopspring/decimal-backed operator overloads for expr-lang (README §12)
+# - trace.go        deterministic evaluation trace
+#
+# Constraints (CLAUDE.md §7):
+# - no float64 in evaluation
+# - no time / random / I/O in registered functions
+# - panics from expr.Run() are recovered and converted to structured errors
