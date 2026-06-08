@@ -1,66 +1,42 @@
-// Tenancy: until real auth lands the UI persists the active company in
-// localStorage and broadcasts changes via a CustomEvent. Every API call reads
-// from this module (see api-client.ts) — no component is allowed to fetch the
-// company id from a URL or React state and pass it straight to fetch().
+// Tenancy: single fixed company for the SPA. Until real auth lands, every
+// request goes out under the same company id — set via the
+// NEXT_PUBLIC_COMPANY_ID env var (defaults to "default"). No localStorage,
+// no switching UI, no SSR/CSR snapshot mismatch.
 //
-// Reasoning: a typo in any one component would silently break tenancy; centralising
-// the read forces a single audit point.
+// Real auth would replace this module: derive the company id from the
+// authenticated principal (cookie, token claim, etc.) and return it here.
 
-const STORAGE_KEY = "calc-engine.company_id";
-const EVENT_NAME = "calc-engine:company-changed";
+const DEFAULT_COMPANY_ID = "default";
 
-// getCompanyId returns the current company id, or null if none is set. The
-// stored value is trimmed; an all-whitespace string is treated as unset (we
-// learned the hard way that whitespace-only IDs slip past server validation
-// when callers stop checking for empties).
-export function getCompanyId(): string | null {
-  if (typeof window === "undefined") return null;
-  const raw = window.localStorage.getItem(STORAGE_KEY);
-  if (raw === null) return null;
-  const trimmed = raw.trim();
-  return trimmed === "" ? null : trimmed;
-}
-
-// setCompanyId persists the value and fires a CustomEvent so other React trees
-// in the same tab (and pages mounted via window.dispatchEvent-listening code)
-// can react. A null value clears the store.
-export function setCompanyId(value: string | null): void {
-  if (typeof window === "undefined") return;
-  if (value === null) {
-    window.localStorage.removeItem(STORAGE_KEY);
-    dispatch(null);
-    return;
+function envCompanyId(): string {
+  const v = process.env.NEXT_PUBLIC_COMPANY_ID;
+  if (typeof v === "string") {
+    const trimmed = v.trim();
+    if (trimmed !== "") return trimmed;
   }
-  const trimmed = value.trim();
-  if (trimmed === "") {
-    // Treat whitespace as "clear" instead of accepting a sentinel that would
-    // later trip the api-client's "no company set" refusal.
-    window.localStorage.removeItem(STORAGE_KEY);
-    dispatch(null);
-    return;
-  }
-  window.localStorage.setItem(STORAGE_KEY, trimmed);
-  dispatch(trimmed);
+  return DEFAULT_COMPANY_ID;
 }
 
-// onCompanyChange wires a listener and returns a teardown. Useful in
-// useEffect: `useEffect(() => onCompanyChange(refetch), [refetch])`.
-export function onCompanyChange(handler: (companyId: string | null) => void): () => void {
-  if (typeof window === "undefined") {
-    return () => {};
-  }
-  const listener = (ev: Event) => {
-    const detail = (ev as CustomEvent<string | null>).detail ?? null;
-    handler(detail);
-  };
-  window.addEventListener(EVENT_NAME, listener);
-  return () => window.removeEventListener(EVENT_NAME, listener);
+// getCompanyId always returns a non-empty company id. SSR-safe (no window
+// access) so it produces identical output server-side and client-side —
+// eliminates the hydration mismatch the previous localStorage-backed
+// implementation suffered from.
+export function getCompanyId(): string {
+  return envCompanyId();
 }
 
-function dispatch(value: string | null): void {
-  window.dispatchEvent(new CustomEvent(EVENT_NAME, { detail: value }));
+// Legacy no-op: kept so tests / callers still compile during the cleanup.
+// All "switch company" functionality was removed; the SPA is single-tenant.
+export function setCompanyId(_value: string | null): void {
+  // intentional no-op
 }
 
-// Exported for tests so the snapshot of localStorage stays predictable.
-export const COMPANY_STORAGE_KEY = STORAGE_KEY;
-export const COMPANY_EVENT_NAME = EVENT_NAME;
+// Legacy no-op subscription: returns a teardown that does nothing.
+export function onCompanyChange(_handler: (companyId: string | null) => void): () => void {
+  return () => {};
+}
+
+// Exported for tests; the underlying storage is gone but the constant is kept
+// so older test files that referenced it still compile.
+export const COMPANY_STORAGE_KEY = "calc-engine.company_id";
+export const COMPANY_EVENT_NAME = "calc-engine:company-changed";

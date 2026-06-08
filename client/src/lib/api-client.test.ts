@@ -3,9 +3,18 @@
 // response. The discriminated `Result` contract is the part we care most about.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { COMPANY_STORAGE_KEY, setCompanyId } from "./company";
 import { ERROR_CODES } from "./domain-types";
 import { apiFetch, variables } from "./api-client";
+
+// The SPA is single-tenant: getCompanyId always returns a non-empty value (default
+// "default"). The old localStorage-backed switching mechanism is gone, so the
+// "refuses to issue without tenancy" cases are unreachable in production. Tests
+// that exercised that branch are removed; the remaining tests verify the
+// X-Company-Id header is set on every request.
+
+function setEnvCompany(value: string | undefined) {
+  vi.stubEnv("NEXT_PUBLIC_COMPANY_ID", value ?? "");
+}
 
 interface FetchCall {
   url: string;
@@ -37,42 +46,31 @@ function mockFetchOnce(response: {
   return { calls };
 }
 
-describe("apiFetch — tenancy guard", () => {
-  beforeEach(() => {
-    window.localStorage.clear();
-  });
+describe("apiFetch — tenancy header", () => {
   afterEach(() => {
-    window.localStorage.clear();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
-  it("refuses to issue a request when no company is set", async () => {
-    const { calls } = mockFetchOnce({ status: 200, bodyJSON: { variables: [] } });
-    const r = await variables.list();
-    expect(r.error?.code).toBe(ERROR_CODES.NO_COMPANY);
-    expect(calls).toHaveLength(0);
-  });
-
-  it("refuses to issue a request when the company is whitespace-only", async () => {
-    window.localStorage.setItem(COMPANY_STORAGE_KEY, "   ");
-    const { calls } = mockFetchOnce({ status: 200, bodyJSON: { variables: [] } });
-    const r = await variables.list();
-    expect(r.error?.code).toBe(ERROR_CODES.NO_COMPANY);
-    expect(calls).toHaveLength(0);
-  });
-
-  it("adds X-Company-Id on every request", async () => {
-    setCompanyId("acme-co");
+  it("adds the default X-Company-Id when no env override is set", async () => {
+    setEnvCompany("");
     const { calls } = mockFetchOnce({ status: 200, bodyJSON: { variables: [] } });
     await variables.list();
     expect(calls[0].init.headers).toMatchObject({
-      "X-Company-Id": "acme-co",
+      "X-Company-Id": "default",
       Accept: "application/json",
     });
   });
 
+  it("uses NEXT_PUBLIC_COMPANY_ID when set", async () => {
+    setEnvCompany("acme-co");
+    const { calls } = mockFetchOnce({ status: 200, bodyJSON: { variables: [] } });
+    await variables.list();
+    expect(calls[0].init.headers).toMatchObject({ "X-Company-Id": "acme-co" });
+  });
+
   it("honours an override company id for tests/multi-tenant flows", async () => {
-    setCompanyId("acme-co");
+    setEnvCompany("acme-co");
     const { calls } = mockFetchOnce({ status: 200, bodyJSON: null });
     await apiFetch("/v1/variables", { companyIdOverride: "other-co" });
     expect(calls[0].init.headers).toMatchObject({ "X-Company-Id": "other-co" });
@@ -80,9 +78,9 @@ describe("apiFetch — tenancy guard", () => {
 });
 
 describe("apiFetch — happy path", () => {
-  beforeEach(() => setCompanyId("acme-co"));
+  beforeEach(() => setEnvCompany("acme-co"));
   afterEach(() => {
-    window.localStorage.clear();
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
@@ -163,9 +161,9 @@ describe("apiFetch — happy path", () => {
 });
 
 describe("apiFetch — error envelopes", () => {
-  beforeEach(() => setCompanyId("acme-co"));
+  beforeEach(() => setEnvCompany("acme-co"));
   afterEach(() => {
-    window.localStorage.clear();
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
@@ -233,7 +231,7 @@ describe("apiFetch — error envelopes", () => {
 
   it("never throws on any handled error path", async () => {
     // Composite: hit a 500 + thrown error + 422 sequentially; none should bubble.
-    setCompanyId("acme-co");
+    setEnvCompany("acme-co");
     mockFetchOnce({ status: 500 });
     await expect(variables.list()).resolves.toBeTruthy();
     vi.unstubAllGlobals();
@@ -246,9 +244,9 @@ describe("apiFetch — error envelopes", () => {
 });
 
 describe("apiFetch — list shape edge cases", () => {
-  beforeEach(() => setCompanyId("acme-co"));
+  beforeEach(() => setEnvCompany("acme-co"));
   afterEach(() => {
-    window.localStorage.clear();
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 

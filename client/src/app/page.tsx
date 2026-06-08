@@ -1,8 +1,6 @@
 "use client";
 
-// Rules admin page — cross-company table of all rules. Intentionally does NOT
-// read getCompanyId() or go through apiFetch; the rulesStub bypasses tenancy
-// filtering so the admin sees every company's rules in one view.
+// Rules admin page — lists this company's rules via the real backend client.
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -10,16 +8,16 @@ import { useRouter } from "next/navigation";
 import { RulesTable } from "@/components/rules/RulesTable";
 import { CreateRuleModal } from "@/components/rules/CreateRuleModal";
 import { ErrorAlert } from "@/components/feedback/ErrorAlert";
-import { rulesStub } from "@/lib/rules-stub-client";
+import { rulesClient as defaultRulesClient } from "@/lib/rules-client";
 import type { RulesClient, Rule } from "@/lib/rules-types";
 import type { SortField, SortDir } from "@/components/rules/RulesTable";
 
 interface Props {
-  // Optional DI seam for testing — defaults to the singleton stub.
+  // Optional DI seam for testing — defaults to the real fetch-backed client.
   client?: RulesClient;
 }
 
-export default function RulesPage({ client = rulesStub }: Props) {
+export default function RulesPage({ client = defaultRulesClient }: Props) {
   const router = useRouter();
 
   const [rules, setRules] = useState<Rule[]>([]);
