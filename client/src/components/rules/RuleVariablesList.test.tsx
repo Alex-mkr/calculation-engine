@@ -19,7 +19,7 @@ const SAMPLE: RuleVariable[] = [
   {
     key: "qty",
     name: "Quantity",
-    type: "integer",
+    type: "float",
     required: false,
     isEnum: false,
     options: [],

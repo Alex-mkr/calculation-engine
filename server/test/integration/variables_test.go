@@ -100,9 +100,9 @@ func TestCreateVariable_Positive(t *testing.T) {
 			},
 		},
 		{
-			name: "integer with default",
+			name: "float with default",
 			body: map[string]any{
-				"key": "quantity", "name": "Quantity", "type": "integer",
+				"key": "quantity", "name": "Quantity", "type": "float",
 				"required": false, "default": 5, "isEnum": false,
 			},
 		},
@@ -125,9 +125,9 @@ func TestCreateVariable_Positive(t *testing.T) {
 			},
 		},
 		{
-			name: "enum integer",
+			name: "enum float",
 			body: map[string]any{
-				"key": "tier_id", "name": "Tier ID", "type": "integer",
+				"key": "tier_id", "name": "Tier ID", "type": "float",
 				"required": true, "isEnum": true,
 				"options": []map[string]any{
 					{"key": "Gold", "value": 1},
@@ -158,7 +158,7 @@ func TestCreateVariable_GETListAfterCreate(t *testing.T) {
 	createIDs := []string{}
 	for _, body := range []map[string]any{
 		{"key": "tier", "name": "Tier", "type": "string", "required": true, "isEnum": false},
-		{"key": "qty", "name": "Quantity", "type": "integer", "required": false, "isEnum": false, "default": 0},
+		{"key": "qty", "name": "Quantity", "type": "float", "required": false, "isEnum": false, "default": 0},
 		{"key": "tags", "name": "Tags", "type": "array_string", "required": false, "isEnum": false},
 	} {
 		resp := doRequest(t, srv, http.MethodPost, "/variables", "acme", body)
@@ -440,7 +440,7 @@ func TestUpdateVariable_ImmutableType(t *testing.T) {
 	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
 	id := createAndID(t, srv, "acme", body)
 
-	updateBody := map[string]any{"name": "n", "type": "integer"}
+	updateBody := map[string]any{"name": "n", "type": "float"}
 	resp := doRequest(t, srv, http.MethodPut, "/variables/"+id, "acme", updateBody)
 	require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 	out := decodeJSON(t, resp)
@@ -620,11 +620,11 @@ func TestCreateVariable_DefaultExplicitNullDistinctFromOmitted(t *testing.T) {
 
 	// Default omitted.
 	omittedID := createAndID(t, srv, "acme", map[string]any{
-		"key": "no_default", "name": "n", "type": "integer", "required": false,
+		"key": "no_default", "name": "n", "type": "float", "required": false,
 	})
 
 	// Default explicit null.
-	rawBody := []byte(`{"key":"null_default","name":"n","type":"integer","required":false,"default":null}`)
+	rawBody := []byte(`{"key":"null_default","name":"n","type":"float","required":false,"default":null}`)
 	resp := doRequest(t, srv, http.MethodPost, "/variables", "acme", rawBody)
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	nullID := decodeJSON(t, resp)["id"].(string)

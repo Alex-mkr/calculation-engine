@@ -14,6 +14,7 @@ const baseString: Variable = {
   default: null,
   isEnum: false,
   options: [],
+  fields: [],
   createdAt: "2026-01-01T00:00:00.000000Z",
 };
 
@@ -45,7 +46,7 @@ describe("VariableForm — create mode", () => {
     });
   });
 
-  it.each(["string", "integer", "array_string"] as const)(
+  it.each(["string", "float", "array_string"] as const)(
     "submits the right type when the picker is set to %s",
     async (type) => {
       const user = userEvent.setup();
@@ -92,9 +93,45 @@ describe("VariableForm — create mode", () => {
     await user.click(screen.getByTestId("variable-isenum-checkbox"));
     await user.click(screen.getByTestId("options-add"));
     expect(screen.getByTestId("options-list")).toBeInTheDocument();
-    await user.selectOptions(screen.getByTestId("variable-type-select"), "integer");
+    await user.selectOptions(screen.getByTestId("variable-type-select"), "float");
     // After changing type the options list resets and the empty-state shows.
     expect(screen.queryByTestId("options-list")).toBeNull();
+  });
+
+  it("selecting record_list type hides isEnum checkbox and shows RecordFieldsEditor", async () => {
+    const user = userEvent.setup();
+    render(<VariableForm onSubmit={async () => null} />);
+    await user.type(screen.getByTestId("variable-key-input"), "v");
+    await user.type(screen.getByTestId("variable-name-input"), "N");
+    await user.selectOptions(screen.getByTestId("variable-type-select"), "record_list");
+    // isEnum checkbox not rendered for record_list.
+    expect(screen.queryByTestId("variable-isenum-checkbox")).toBeNull();
+    // RecordFieldsEditor is rendered.
+    expect(screen.getByTestId("record-fields-editor")).toBeInTheDocument();
+    // Submit is disabled until at least one field is added.
+    expect(screen.getByTestId("variable-submit")).toBeDisabled();
+    expect(screen.getByTestId("record-fields-empty-hint")).toBeInTheDocument();
+  });
+
+  it("record_list: can add a field and submit", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn().mockResolvedValue(null);
+    render(<VariableForm onSubmit={onSubmit} />);
+    await user.type(screen.getByTestId("variable-key-input"), "vehicles");
+    await user.type(screen.getByTestId("variable-name-input"), "Vehicles");
+    await user.selectOptions(screen.getByTestId("variable-type-select"), "record_list");
+    await user.click(screen.getByTestId("record-field-add"));
+    await user.type(screen.getByTestId("record-field-key-0"), "value");
+    await user.selectOptions(screen.getByTestId("record-field-type-0"), "float");
+    await user.click(screen.getByTestId("variable-submit"));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "record_list",
+        isEnum: false,
+        options: [],
+        fields: [{ key: "value", type: "float" }],
+      }),
+    );
   });
 
   it("clears the options list when isEnum is toggled off", async () => {

@@ -10,6 +10,7 @@ import (
 
 type CaseType struct {
 	ID        pgtype.UUID        `json:"id"`
+	CompanyID string             `json:"company_id"`
 	Key       string             `json:"key"`
 	Name      string             `json:"name"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
@@ -67,4 +68,11 @@ type VariableOption struct {
 	OptionKey   string      `json:"option_key"`
 	OptionValue []byte      `json:"option_value"`
 	SortOrder   int32       `json:"sort_order"`
+}
+
+type VariableRecordField struct {
+	VariableID pgtype.UUID `json:"variable_id"`
+	FieldKey   string      `json:"field_key"`
+	FieldType  string      `json:"field_type"`
+	SortOrder  int32       `json:"sort_order"`
 }

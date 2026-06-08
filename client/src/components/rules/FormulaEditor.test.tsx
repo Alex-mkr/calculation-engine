@@ -13,7 +13,7 @@ function makeVar(key: string): RuleVariable {
   return {
     key,
     name: `Var ${key}`,
-    type: "integer",
+    type: "float",
     required: true,
     isEnum: false,
     options: [],

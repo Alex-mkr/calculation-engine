@@ -49,11 +49,11 @@ describe("OperandEditor — var mode", () => {
   });
 
   it("shows var name and type badge in option text", () => {
-    const vars = [makeVar("salary", "integer")];
+    const vars = [makeVar("salary", "float")];
     renderOp({ var: "" }, vars);
     const sel = screen.getByTestId("operand-var-select");
     expect(sel).toHaveTextContent("salary");
-    expect(sel).toHaveTextContent("integer");
+    expect(sel).toHaveTextContent("float");
   });
 
   it("calls onChange with the selected var key", async () => {
@@ -97,10 +97,10 @@ describe("OperandEditor — lit mode (string)", () => {
   });
 });
 
-describe("OperandEditor — lit mode (integer)", () => {
-  it("parses integer input via fireEvent.change", () => {
+describe("OperandEditor — lit mode (float)", () => {
+  it("parses numeric input via fireEvent.change", () => {
     const onChange = vi.fn();
-    const companion = makeVar("count", "integer");
+    const companion = makeVar("amount", "float");
     render(
       <OperandEditor
         operand={{ lit: "" }}
@@ -114,10 +114,26 @@ describe("OperandEditor — lit mode (integer)", () => {
     expect(onChange).toHaveBeenCalledWith({ lit: 42 });
   });
 
-  it("shows error hint for non-integer input — operand.lit is a non-numeric string", () => {
-    const companion = makeVar("count", "integer");
-    // When operand.lit is "abc" (a string), the component should show the int error.
-    // The error appears when: isInteger AND lit is a string AND doesn't parse.
+  it("parses decimal float input", () => {
+    const onChange = vi.fn();
+    const companion = makeVar("rate", "float");
+    render(
+      <OperandEditor
+        operand={{ lit: "" }}
+        variables={[]}
+        companionVar={companion}
+        onChange={onChange}
+        testIdPrefix="operand"
+      />,
+    );
+    fireEvent.change(screen.getByTestId("operand-lit-input"), { target: { value: "1.5" } });
+    expect(onChange).toHaveBeenCalledWith({ lit: 1.5 });
+  });
+
+  it("shows error hint for non-numeric input — operand.lit is a non-numeric string", () => {
+    const companion = makeVar("amount", "float");
+    // When operand.lit is "abc" (a string), the component should show the float error.
+    // The error appears when: isFloat AND lit is a string AND doesn't parse as a number.
     render(
       <OperandEditor
         operand={{ lit: "abc" }}
@@ -127,7 +143,7 @@ describe("OperandEditor — lit mode (integer)", () => {
         testIdPrefix="operand"
       />,
     );
-    expect(screen.getByTestId("operand-lit-int-error")).toBeInTheDocument();
+    expect(screen.getByTestId("operand-lit-float-error")).toBeInTheDocument();
   });
 });
 
@@ -243,8 +259,8 @@ describe("OperandEditor — lits mode", () => {
     expect(screen.queryByTestId("operand-lits-item-0")).toBeNull();
   });
 
-  it("parses integer list items when companion is integer-typed", () => {
-    const companion = makeVar("count", "integer");
+  it("parses numeric list items when companion is float-typed", () => {
+    const companion = makeVar("amount", "float");
     const onChange = vi.fn();
     render(
       <OperandEditor

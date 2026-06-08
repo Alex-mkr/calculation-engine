@@ -24,6 +24,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/mekari/calculation-engine/server/internal/api/config"
+	"github.com/mekari/calculation-engine/server/internal/api/integration"
 	appconfig "github.com/mekari/calculation-engine/server/internal/config"
 	"github.com/mekari/calculation-engine/server/internal/db"
 	"github.com/mekari/calculation-engine/server/internal/observability"
@@ -88,12 +89,10 @@ func run() error {
 
 	r.Route("/v1", func(r chi.Router) {
 		// Configuration API (internal): variables, definitions, case-types.
-		// The /variables resource ships in this slice; definitions and
-		// case-types land in their own plans.
 		r.Mount("/", config.NewRouter(config.Deps{DB: database}))
 
-		// External Integration API (public): list, detail, evaluate. Not yet
-		// implemented — see docs/plans/ for the slice that lands these.
+		// External Integration API (public): list rules, get rule detail, evaluate.
+		r.Mount("/integration", integration.NewRouter(database))
 	})
 
 	addr := ":" + cfg.HTTPPort

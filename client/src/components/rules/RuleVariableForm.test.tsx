@@ -314,7 +314,7 @@ describe("RuleVariableForm — edge cases", () => {
     await user.click(screen.getByTestId("options-add"));
     expect(screen.getByTestId("option-row-0")).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByTestId("rule-variable-type-select"), "integer");
+    await user.selectOptions(screen.getByTestId("rule-variable-type-select"), "float");
     expect(screen.queryByTestId("option-row-0")).toBeNull();
   });
 

@@ -25,20 +25,26 @@ type FieldError struct {
 // Error codes — kept here, not magic strings in handlers, so the test matrix
 // can be exhaustive and the frontend can branch on them safely.
 const (
-	CodeInvalidKey            = "INVALID_KEY"
-	CodeInvalidName           = "INVALID_NAME"
-	CodeInvalidType           = "INVALID_TYPE"
-	CodeEmptyEnum             = "EMPTY_ENUM"
-	CodeOptionsNotAllowed     = "OPTIONS_NOT_ALLOWED"
-	CodeInvalidOptionKey      = "INVALID_OPTION_KEY"
-	CodeDuplicateOptionKey    = "DUPLICATE_OPTION_KEY"
-	CodeOptionValueType       = "OPTION_VALUE_TYPE"
-	CodeDuplicateOptionValue  = "DUPLICATE_OPTION_VALUE"
-	CodeDefaultType           = "DEFAULT_TYPE"
-	CodeImmutableField        = "IMMUTABLE_FIELD"
-	CodeInvalidArrayItem      = "INVALID_ARRAY_ITEM_TYPE"
-	CodeInvalidJSON           = "INVALID_JSON"
-	CodeMissingField          = "MISSING_FIELD"
+	CodeInvalidKey           = "INVALID_KEY"
+	CodeInvalidName          = "INVALID_NAME"
+	CodeInvalidType          = "INVALID_TYPE"
+	CodeEmptyEnum            = "EMPTY_ENUM"
+	CodeOptionsNotAllowed    = "OPTIONS_NOT_ALLOWED"
+	CodeInvalidOptionKey     = "INVALID_OPTION_KEY"
+	CodeDuplicateOptionKey   = "DUPLICATE_OPTION_KEY"
+	CodeOptionValueType      = "OPTION_VALUE_TYPE"
+	CodeDuplicateOptionValue = "DUPLICATE_OPTION_VALUE"
+	CodeDefaultType          = "DEFAULT_TYPE"
+	CodeImmutableField       = "IMMUTABLE_FIELD"
+	CodeInvalidArrayItem     = "INVALID_ARRAY_ITEM_TYPE"
+	CodeInvalidJSON          = "INVALID_JSON"
+	CodeMissingField         = "MISSING_FIELD"
+	CodeEnumOnRecordList     = "ENUM_ON_RECORD_LIST"
+	CodeFieldsRequired       = "FIELDS_REQUIRED"
+	CodeFieldsNotAllowed     = "FIELDS_NOT_ALLOWED"
+	CodeInvalidFieldKey      = "INVALID_FIELD_KEY"
+	CodeDuplicateFieldKey    = "DUPLICATE_FIELD_KEY"
+	CodeInvalidFieldType     = "INVALID_FIELD_TYPE"
 )
 
 const (
@@ -52,16 +58,22 @@ const (
 )
 
 // keyRegex enforces snake_case-ish identifiers: must start with a letter,
-// then letters/digits/underscores. Mirrors the rule in docs/plans/variables-crud.md.
+// then letters/digits/underscores.
 var keyRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+
+// fieldKeyRegex matches the same shape as variable keys; record fields are
+// referenced inside aggregates as `#.field_key`.
+var fieldKeyRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+
+// FieldDTO mirrors domain.RecordField on the wire.
+type FieldDTO struct {
+	Key  string         `json:"key"`
+	Type domain.VarType `json:"type"`
+}
 
 // CreateRequest is the wire-level shape for POST /v1/variables. Handlers must
 // json.Unmarshal into this struct (not into domain.VariableDef) so the
 // transport DTO and the domain stay independent.
-//
-// Default is a *json.RawMessage-equivalent: we capture both "field omitted"
-// and "field set to null" so the validator can apply DEFAULT_TYPE correctly.
-// rawDefault tracks the original bytes; DefaultPresent records the omitted bit.
 type CreateRequest struct {
 	Key            string         `json:"key"`
 	Name           string         `json:"name"`
@@ -71,6 +83,7 @@ type CreateRequest struct {
 	DefaultPresent bool           `json:"-"`
 	IsEnum         bool           `json:"isEnum"`
 	Options        []OptionDTO    `json:"options"`
+	Fields         []FieldDTO     `json:"fields"` // only valid for record_list
 }
 
 // UpdateRequest is the wire-level shape for PUT /v1/variables/{id}. key and
@@ -88,6 +101,7 @@ type UpdateRequest struct {
 	DefaultPresent bool           `json:"-"`
 	IsEnum         bool           `json:"isEnum"`
 	Options        []OptionDTO    `json:"options"`
+	Fields         []FieldDTO     `json:"fields"`
 }
 
 // OptionDTO mirrors domain.EnumOption on the wire.
@@ -111,7 +125,8 @@ func ValidateCreate(req *CreateRequest) []FieldError {
 		return errs
 	}
 
-	errs = append(errs, validateEnumConsistency(req.IsEnum, req.Options, "options")...)
+	errs = append(errs, validateRecordList(req.Type, req.IsEnum, req.Fields, "fields")...)
+	errs = append(errs, validateEnumConsistency(req.Type, req.IsEnum, req.Options, "options")...)
 	errs = append(errs, validateOptions(req.Type, req.IsEnum, req.Options, "options")...)
 	errs = append(errs, validateDefault(req.Type, req.Default, req.DefaultPresent, "default")...)
 	return errs
@@ -127,13 +142,8 @@ func ValidateCreate(req *CreateRequest) []FieldError {
 func ValidateUpdate(req *UpdateRequest, existing *domain.VariableDef) []FieldError {
 	var errs []FieldError
 
-	// name + type fields are always re-validated (a misformed name should
-	// still fail with INVALID_NAME, not silently pass because the row exists).
 	errs = append(errs, validateName(req.Name, "name")...)
 
-	// Immutability — only enforced when the caller actually supplied the field.
-	// "field omitted" must not trigger IMMUTABLE_FIELD; otherwise every PATCH
-	// would fail on no-op edits to other fields.
 	if req.KeyPresent && req.Key != existing.Key {
 		errs = append(errs, FieldError{
 			Path:    "key",
@@ -149,17 +159,14 @@ func ValidateUpdate(req *UpdateRequest, existing *domain.VariableDef) []FieldErr
 		})
 	}
 
-	// Use the existing type for all downstream type-dependent checks; we
-	// ignore any caller-supplied type since it's immutable.
 	effectiveType := existing.Type
-	errs = append(errs, validateEnumConsistency(req.IsEnum, req.Options, "options")...)
+	errs = append(errs, validateRecordList(effectiveType, req.IsEnum, req.Fields, "fields")...)
+	errs = append(errs, validateEnumConsistency(effectiveType, req.IsEnum, req.Options, "options")...)
 	errs = append(errs, validateOptions(effectiveType, req.IsEnum, req.Options, "options")...)
 	errs = append(errs, validateDefault(effectiveType, req.Default, req.DefaultPresent, "default")...)
 	return errs
 }
 
-// validateKey enforces the snake-case identifier rule. Empty key has its own
-// "missing" framing to give a clearer message than "doesn't match regex".
 func validateKey(key, path string) []FieldError {
 	if key == "" {
 		return []FieldError{{Path: path, Code: CodeInvalidKey, Message: "key is required"}}
@@ -181,14 +188,11 @@ func validateKey(key, path string) []FieldError {
 	return nil
 }
 
-// validateName checks the display label. Trim before measuring so a string of
-// 200 spaces doesn't sneak in as a "valid" name.
 func validateName(name, path string) []FieldError {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return []FieldError{{Path: path, Code: CodeInvalidName, Message: "name is required"}}
 	}
-	// Count runes, not bytes — unicode display labels deserve the full quota.
 	if utf8.RuneCountInString(trimmed) > maxNameLen {
 		return []FieldError{{
 			Path:    path,
@@ -207,16 +211,79 @@ func validateType(t domain.VarType, path string) []FieldError {
 		return []FieldError{{
 			Path:    path,
 			Code:    CodeInvalidType,
-			Message: "type must be one of: string, integer, array_string",
+			Message: "type must be one of: string, float, array_string, record_list",
 		}}
 	}
 	return nil
 }
 
-// validateEnumConsistency enforces:
-//   - isEnum=true  ⇒ options non-empty            (EMPTY_ENUM)
-//   - isEnum=false ⇒ options empty                (OPTIONS_NOT_ALLOWED)
-func validateEnumConsistency(isEnum bool, options []OptionDTO, path string) []FieldError {
+// validateRecordList enforces:
+//   - record_list  ⇒ fields non-empty AND isEnum=false  (FIELDS_REQUIRED, ENUM_ON_RECORD_LIST)
+//   - other types  ⇒ fields empty                       (FIELDS_NOT_ALLOWED)
+func validateRecordList(vt domain.VarType, isEnum bool, fields []FieldDTO, basePath string) []FieldError {
+	if vt == domain.VarTypeRecordList {
+		var errs []FieldError
+		if isEnum {
+			errs = append(errs, FieldError{
+				Path:    "isEnum",
+				Code:    CodeEnumOnRecordList,
+				Message: "record_list variables cannot be enumerated",
+			})
+		}
+		if len(fields) == 0 {
+			errs = append(errs, FieldError{
+				Path:    basePath,
+				Code:    CodeFieldsRequired,
+				Message: "record_list variable requires at least one field",
+			})
+			return errs
+		}
+		seen := make(map[string]int, len(fields))
+		for i, f := range fields {
+			path := fmt.Sprintf("%s[%d]", basePath, i)
+			trimmed := strings.TrimSpace(f.Key)
+			if trimmed == "" {
+				errs = append(errs, FieldError{Path: path + ".key", Code: CodeInvalidFieldKey, Message: "field key is required"})
+			} else if !fieldKeyRegex.MatchString(trimmed) {
+				errs = append(errs, FieldError{Path: path + ".key", Code: CodeInvalidFieldKey, Message: "field key must match ^[a-z][a-z0-9_]{0,62}$"})
+			} else if prev, ok := seen[trimmed]; ok {
+				errs = append(errs, FieldError{
+					Path:    path + ".key",
+					Code:    CodeDuplicateFieldKey,
+					Message: fmt.Sprintf("field key %q duplicates fields[%d].key", trimmed, prev),
+				})
+			} else {
+				seen[trimmed] = i
+			}
+			if f.Type != domain.VarTypeString && f.Type != domain.VarTypeFloat {
+				errs = append(errs, FieldError{
+					Path:    path + ".type",
+					Code:    CodeInvalidFieldType,
+					Message: "field type must be 'string' or 'float'",
+				})
+			}
+		}
+		return errs
+	}
+	// Non-record_list: forbid fields.
+	if len(fields) > 0 {
+		return []FieldError{{
+			Path:    basePath,
+			Code:    CodeFieldsNotAllowed,
+			Message: "fields are only allowed when type is record_list",
+		}}
+	}
+	return nil
+}
+
+func validateEnumConsistency(vt domain.VarType, isEnum bool, options []OptionDTO, path string) []FieldError {
+	// record_list never participates in enum.
+	if vt == domain.VarTypeRecordList {
+		if isEnum || len(options) > 0 {
+			return []FieldError{{Path: path, Code: CodeOptionsNotAllowed, Message: "record_list variables cannot have enum options"}}
+		}
+		return nil
+	}
 	if isEnum && len(options) == 0 {
 		return []FieldError{{Path: path, Code: CodeEmptyEnum, Message: "enum variable requires at least one option"}}
 	}
@@ -240,7 +307,6 @@ func validateOptions(vt domain.VarType, isEnum bool, options []OptionDTO, basePa
 	for i, opt := range options {
 		path := fmt.Sprintf("%s[%d]", basePath, i)
 
-		// key
 		trimmedKey := strings.TrimSpace(opt.Key)
 		if trimmedKey == "" {
 			errs = append(errs, FieldError{Path: path + ".key", Code: CodeInvalidOptionKey, Message: "option key is required"})
@@ -260,7 +326,6 @@ func validateOptions(vt domain.VarType, isEnum bool, options []OptionDTO, basePa
 			seenKeys[trimmedKey] = i
 		}
 
-		// value: type-check against the parent variable's declared type.
 		if !valueMatchesType(vt, opt.Value) {
 			errs = append(errs, FieldError{
 				Path:    path + ".value",
@@ -269,12 +334,8 @@ func validateOptions(vt domain.VarType, isEnum bool, options []OptionDTO, basePa
 			})
 			continue
 		}
-		// value uniqueness: canonicalize so e.g. integer 5 vs JSON 5.0 collide
-		// (they would after coercion). For array_string we sort within each
-		// option so order-equivalent arrays still collide.
 		canon, err := canonicalValueKey(vt, opt.Value)
 		if err != nil {
-			// Should not happen — valueMatchesType passed. Defensive only.
 			errs = append(errs, FieldError{
 				Path:    path + ".value",
 				Code:    CodeOptionValueType,
@@ -305,6 +366,15 @@ func validateDefault(vt domain.VarType, def any, present bool, path string) []Fi
 	if !present || def == nil {
 		return nil
 	}
+	if vt == domain.VarTypeRecordList {
+		// Defaults on record_list don't make sense — collections are supplied
+		// in the payload, never declared as a default.
+		return []FieldError{{
+			Path:    path,
+			Code:    CodeDefaultType,
+			Message: "record_list variables cannot have a default value",
+		}}
+	}
 	if !valueMatchesType(vt, def) {
 		return []FieldError{{
 			Path:    path,
@@ -316,33 +386,25 @@ func validateDefault(vt domain.VarType, def any, present bool, path string) []Fi
 }
 
 // valueMatchesType reports whether v can serve as the value of a variable of
-// type vt. Numbers are tricky on JSON: encoding/json decodes numbers into
-// float64 by default, so we accept float64 with no fractional part as an
-// integer. Anything else is a type mismatch.
-//
-// For array_string we require *every* element to be a string — a mixed-type
-// array is INVALID_ARRAY_ITEM_TYPE in spirit, but for simplicity we surface
-// it under OPTION_VALUE_TYPE (the plan keeps the code list short).
+// type vt. JSON-decoded numbers arrive as float64; both whole and fractional
+// values are accepted for VarTypeFloat. For array_string we require every
+// element to be a string.
 func valueMatchesType(vt domain.VarType, v any) bool {
 	if v == nil {
-		// nil for a default == "no default supplied"; the caller filters this.
-		// For option values, nil is never a valid value of any declared type.
 		return false
 	}
 	switch vt {
 	case domain.VarTypeString:
 		_, ok := v.(string)
 		return ok
-	case domain.VarTypeInteger:
+	case domain.VarTypeFloat:
 		switch n := v.(type) {
 		case float64:
-			// JSON decoder gives us float64. Accept whole-number floats only;
-			// reject 1.5, NaN, Inf, and anything that wouldn't survive a
-			// round-trip as an int64.
-			if n != n { // NaN
+			// Reject NaN/Inf to keep arithmetic safe downstream.
+			if n != n {
 				return false
 			}
-			if n != float64(int64(n)) {
+			if n > 1e308 || n < -1e308 {
 				return false
 			}
 			return true
@@ -361,6 +423,9 @@ func valueMatchesType(vt domain.VarType, v any) bool {
 			}
 		}
 		return true
+	case domain.VarTypeRecordList:
+		// record_list is never used as a literal value (no defaults, no enum).
+		return false
 	}
 	return false
 }
@@ -372,16 +437,16 @@ func canonicalValueKey(vt domain.VarType, v any) (string, error) {
 	switch vt {
 	case domain.VarTypeString:
 		return "s:" + v.(string), nil
-	case domain.VarTypeInteger:
+	case domain.VarTypeFloat:
 		switch n := v.(type) {
 		case float64:
-			return fmt.Sprintf("i:%d", int64(n)), nil
+			return fmt.Sprintf("f:%.17g", n), nil
 		case int:
-			return fmt.Sprintf("i:%d", int64(n)), nil
+			return fmt.Sprintf("f:%.17g", float64(n)), nil
 		case int32:
-			return fmt.Sprintf("i:%d", int64(n)), nil
+			return fmt.Sprintf("f:%.17g", float64(n)), nil
 		case int64:
-			return fmt.Sprintf("i:%d", n), nil
+			return fmt.Sprintf("f:%.17g", float64(n)), nil
 		}
 	case domain.VarTypeArrayString:
 		arr := v.([]any)
@@ -389,9 +454,6 @@ func canonicalValueKey(vt domain.VarType, v any) (string, error) {
 		for i, item := range arr {
 			parts[i] = item.(string)
 		}
-		// We do NOT sort: ["a","b"] and ["b","a"] are different arrays at
-		// the value level. If the product later wants set-equality dedup the
-		// plan should say so explicitly.
 		return "a:[" + strings.Join(parts, "\x00") + "]", nil
 	}
 	return "", fmt.Errorf("unsupported type %q", vt)

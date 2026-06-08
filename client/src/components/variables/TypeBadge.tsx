@@ -7,16 +7,18 @@
 import type { VarType } from "@/lib/domain-types";
 
 const LABEL: Record<VarType, string> = {
-  string: "string",
-  integer: "integer",
-  array_string: "array_string",
+  string: "String",
+  float: "Float",
+  array_string: "Array of strings",
+  record_list: "Record list",
 };
 
 const CLASS: Record<VarType, string> = {
   // Picked from Tailwind's stock palette — no theming to manage.
   string: "bg-blue-100 text-blue-800 border-blue-200",
-  integer: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  float: "bg-emerald-100 text-emerald-800 border-emerald-200",
   array_string: "bg-purple-100 text-purple-800 border-purple-200",
+  record_list: "bg-amber-100 text-amber-800 border-amber-200",
 };
 
 interface Props {

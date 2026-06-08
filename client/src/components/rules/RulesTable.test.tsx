@@ -10,9 +10,11 @@ import { RulesTable } from "./RulesTable";
 function makeRule(overrides: Partial<Rule> = {}): Rule {
   return {
     id: "rule-1",
+    key: "salary_calc",
     companyId: "company-a",
     name: "Salary Calc",
     status: "draft",
+    version: 0,
     variables: [],
     ruleTree: null,
     createdAt: "2026-01-01T00:00:00.000Z",

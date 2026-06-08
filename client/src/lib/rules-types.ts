@@ -3,11 +3,12 @@
 // Result<T> is re-exported from domain-types.ts; do not declare a second envelope.
 
 export type { Result } from "./domain-types";
-import type { Result } from "./domain-types";
+import type { FieldError, Result } from "./domain-types";
+import type { RecordField, VarType } from "./domain-types";
 
 // ─── Rule tree ────────────────────────────────────────────────────────────────
 
-export type RuleStatus = "draft"; // "published" added when backend lands
+export type RuleStatus = "draft" | "published";
 
 export type RuleNodeKind = "formula" | "formula_ref" | "conditional";
 
@@ -20,7 +21,7 @@ export type ComparisonOp = "==" | "!=" | "<" | "<=" | ">" | ">=" | "IN" | "IS";
 // Operand mirrors domain.Operand: exactly one of var/lit/lits is set.
 export interface Operand {
   var?: string;
-  lit?: unknown; // int | string literal
+  lit?: unknown; // float | string literal
   lits?: unknown[]; // list literal for IN / IS
 }
 
@@ -65,20 +66,24 @@ export interface RuleNode {
 export interface RuleVariable {
   key: string; // ident matching [A-Za-z_][A-Za-z0-9_]*
   name: string;
-  type: "string" | "integer" | "array_string";
+  // VarType from domain-types: "string" | "float" | "array_string" | "record_list"
+  type: VarType;
   required: boolean;
   default?: unknown;
   isEnum: boolean;
   options: Array<{ key: string; value: unknown }>; // empty unless isEnum
+  fields?: RecordField[]; // present when type === "record_list"
 }
 
 // ─── Rule aggregate ───────────────────────────────────────────────────────────
 
 export interface Rule {
-  id: string; // crypto.randomUUID()
+  id: string;
+  key: string; // URL-safe key for the Integration API (e.g. "premium_pricing")
   companyId: string; // tenancy field — set at create, immutable thereafter
   name: string;
   status: RuleStatus;
+  version: number; // latest published version number (0 = never published)
   variables: RuleVariable[];
   ruleTree: RuleNode | null; // null = empty draft
   createdAt: string; // ISO-8601 UTC
@@ -88,7 +93,11 @@ export interface Rule {
 // ─── Request shapes ───────────────────────────────────────────────────────────
 
 export interface CreateRuleRequest {
+  // companyId is provided via the X-Company-Id header in the real client;
+  // the stub uses it directly.
   companyId: string;
+  // key is optional — the server and stub both auto-slug from name when omitted.
+  key?: string;
   name: string;
 }
 
@@ -98,12 +107,44 @@ export interface UpdateRuleRequest {
   ruleTree?: RuleNode | null;
 }
 
+// ─── Validate response ────────────────────────────────────────────────────────
+
+export interface ValidateResponse {
+  valid: boolean;
+  errors: FieldError[];
+}
+
+// ─── Evaluate request/response ────────────────────────────────────────────────
+
+export interface EvaluateRequest {
+  caseType?: string;
+  variables: Record<string, unknown>;
+  trace?: boolean;
+}
+
+export interface TraceNode {
+  path?: string;
+  matchedBranch?: number;
+  conditions?: Array<{ path: string; result: boolean }>;
+  formula?: string;
+  resolvedVars?: Record<string, unknown>;
+}
+
+export interface EvaluateResponse {
+  value: string; // decimal string, e.g. "4500.00"
+  ruleVersion: number;
+  trace?: TraceNode;
+}
+
 // ─── Client interface ─────────────────────────────────────────────────────────
-// Satisfied by the localStorage stub now; a real fetch-backed client later.
+// Satisfied by the localStorage stub (test helper) and the real fetch-backed client.
 
 export interface RulesClient {
   list(): Promise<Result<{ rules: Rule[] }>>;
   get(id: string): Promise<Result<Rule>>;
   create(req: CreateRuleRequest): Promise<Result<Rule>>;
   update(id: string, req: UpdateRuleRequest): Promise<Result<Rule>>;
+  validate(id: string, body: UpdateRuleRequest): Promise<Result<ValidateResponse>>;
+  publish(id: string): Promise<Result<Rule>>;
+  evaluate(key: string, body: EvaluateRequest): Promise<Result<EvaluateResponse>>;
 }

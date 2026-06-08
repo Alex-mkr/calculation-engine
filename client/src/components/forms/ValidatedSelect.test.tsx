@@ -6,8 +6,9 @@ import { ValidatedSelect } from "./ValidatedSelect";
 
 const TYPE_OPTIONS = [
   { value: "string" as const, label: "String" },
-  { value: "integer" as const, label: "Integer" },
+  { value: "float" as const, label: "Float" },
   { value: "array_string" as const, label: "Array of strings" },
+  { value: "record_list" as const, label: "Record list" },
 ];
 
 describe("ValidatedSelect", () => {
@@ -16,11 +17,12 @@ describe("ValidatedSelect", () => {
       <ValidatedSelect label="Type" value="string" onChange={() => {}} options={TYPE_OPTIONS} />,
     );
     const sel = screen.getByLabelText("Type") as HTMLSelectElement;
-    expect(sel.options).toHaveLength(3);
+    expect(sel.options).toHaveLength(4);
     expect([...sel.options].map((o) => o.value)).toEqual([
       "string",
-      "integer",
+      "float",
       "array_string",
+      "record_list",
     ]);
   });
 
@@ -30,8 +32,8 @@ describe("ValidatedSelect", () => {
     render(
       <ValidatedSelect label="Type" value="string" onChange={onChange} options={TYPE_OPTIONS} />,
     );
-    await user.selectOptions(screen.getByLabelText("Type"), "integer");
-    expect(onChange).toHaveBeenCalledWith("integer");
+    await user.selectOptions(screen.getByLabelText("Type"), "float");
+    expect(onChange).toHaveBeenCalledWith("float");
   });
 
   it("renders the error inline + aria-invalid", () => {

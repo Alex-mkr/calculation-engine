@@ -127,6 +127,9 @@ describe("CreateRuleModal — negative", () => {
       list: vi.fn(),
       get: vi.fn(),
       update: vi.fn(),
+      validate: vi.fn(),
+      publish: vi.fn(),
+      evaluate: vi.fn(),
       create: vi.fn().mockResolvedValue({
         error: { code: "rule_company_required", message: "companyId is required", errors: [] },
       }),
@@ -166,6 +169,9 @@ describe("CreateRuleModal — negative", () => {
       list: vi.fn(),
       get: vi.fn(),
       update: vi.fn(),
+      validate: vi.fn(),
+      publish: vi.fn(),
+      evaluate: vi.fn(),
       create: vi.fn().mockResolvedValue({
         error: { code: "rule_name_required", message: "name is required", errors: [] },
       }),
@@ -190,6 +196,9 @@ describe("CreateRuleModal — negative", () => {
       list: vi.fn(),
       get: vi.fn(),
       update: vi.fn(),
+      validate: vi.fn(),
+      publish: vi.fn(),
+      evaluate: vi.fn(),
       create: vi.fn().mockResolvedValue({
         error: {
           code: "rule_name_too_long",
@@ -252,6 +261,9 @@ describe("CreateRuleModal — edge", () => {
       list: vi.fn(),
       get: vi.fn(),
       update: vi.fn(),
+      validate: vi.fn(),
+      publish: vi.fn(),
+      evaluate: vi.fn(),
       create: vi.fn(
         () =>
           new Promise<{ data: Rule }>((r) => {
@@ -270,9 +282,11 @@ describe("CreateRuleModal — edge", () => {
     resolve({
       data: {
         id: "new-id",
+        key: "rule",
         companyId: "company-a",
         name: "Rule",
         status: "draft",
+        version: 0,
         variables: [],
         ruleTree: null,
         createdAt: "2026-01-01T00:00:00.000Z",
@@ -289,6 +303,9 @@ describe("CreateRuleModal — edge", () => {
       list: vi.fn(),
       get: vi.fn(),
       update: vi.fn(),
+      validate: vi.fn(),
+      publish: vi.fn(),
+      evaluate: vi.fn(),
       create: vi.fn(
         () =>
           new Promise<{ data: Rule }>((r) => {
@@ -306,9 +323,11 @@ describe("CreateRuleModal — edge", () => {
     resolve({
       data: {
         id: "new-id",
+        key: "rule",
         companyId: "company-a",
         name: "Rule",
         status: "draft",
+        version: 0,
         variables: [],
         ruleTree: null,
         createdAt: "2026-01-01T00:00:00.000Z",

@@ -164,7 +164,7 @@ describe("list — positive", () => {
     if (!isOk(cr)) return;
 
     const vars: RuleVariable[] = [
-      { key: "v1", name: "Var 1", type: "integer", required: true, isEnum: false, options: [] },
+      { key: "v1", name: "Var 1", type: "float", required: true, isEnum: false, options: [] },
     ];
     const ur = await c.update(cr.data.id, { variables: vars });
     expect(isOk(ur)).toBe(true);
@@ -242,19 +242,19 @@ describe("create — negative", () => {
 });
 
 describe("get — negative", () => {
-  it("returns rule_not_found for a nonexistent id", async () => {
+  it("returns NOT_FOUND for a nonexistent id", async () => {
     const c = freshClient();
     const r = await c.get("nonexistent");
-    expect(r.error?.code).toBe("rule_not_found");
+    expect(r.error?.code).toBe("NOT_FOUND");
     expect(r.data).toBeUndefined();
   });
 });
 
 describe("update — negative", () => {
-  it("returns rule_not_found when the rule doesn't exist", async () => {
+  it("returns NOT_FOUND when the rule doesn't exist", async () => {
     const c = freshClient();
     const r = await c.update("nonexistent", { name: "X" });
-    expect(r.error?.code).toBe("rule_not_found");
+    expect(r.error?.code).toBe("NOT_FOUND");
   });
 
   it("returns rule_name_required when name is updated to empty string", async () => {
@@ -402,14 +402,14 @@ describe("edge cases", () => {
     }
   });
 
-  it("get returns rule_not_found when window is undefined (SSR simulation)", async () => {
+  it("get returns NOT_FOUND when window is undefined (SSR simulation)", async () => {
     const c = freshClient();
     const origWindow = globalThis.window;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (globalThis as any).window = undefined;
     try {
       const r = await c.get("any-id");
-      expect(r.error?.code).toBe("rule_not_found");
+      expect(r.error?.code).toBe("NOT_FOUND");
     } finally {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (globalThis as any).window = origWindow;

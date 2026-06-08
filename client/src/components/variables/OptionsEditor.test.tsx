@@ -38,11 +38,14 @@ describe("blankOption", () => {
   it("uses empty string for string variables", () => {
     expect(blankOption("string")).toEqual({ key: "", value: "" });
   });
-  it("uses 0 for integer variables", () => {
-    expect(blankOption("integer")).toEqual({ key: "", value: 0 });
+  it("uses 0 for float variables", () => {
+    expect(blankOption("float")).toEqual({ key: "", value: 0 });
   });
   it("uses [] for array_string variables", () => {
     expect(blankOption("array_string")).toEqual({ key: "", value: [] });
+  });
+  it("uses empty string for record_list (enum not allowed but has a safe default)", () => {
+    expect(blankOption("record_list")).toEqual({ key: "", value: "" });
   });
 });
 
@@ -164,7 +167,7 @@ describe("OptionsEditor — negative + error mapping", () => {
   it("surfaces the server error on options[1].value", () => {
     render(
       <OptionsEditor
-        type="integer"
+        type="float"
         options={[
           { key: "a", value: 1 },
           { key: "b", value: 2 },
@@ -199,9 +202,9 @@ describe("OptionsEditor — negative + error mapping", () => {
 });
 
 describe("OptionsEditor — type-specific value inputs", () => {
-  it("integer: parses numeric input and emits a number", () => {
+  it("float: parses numeric input and emits a number", () => {
     const spy = vi.fn();
-    render(<ControlledEditor type="integer" initial={[{ key: "a", value: 1 }]} spy={spy} />);
+    render(<ControlledEditor type="float" initial={[{ key: "a", value: 1 }]} spy={spy} />);
     // fireEvent.change is the simplest path here — userEvent.type would
     // generate one keystroke per character and we'd assert on intermediate
     // states. We want the final emit shape.
@@ -209,9 +212,16 @@ describe("OptionsEditor — type-specific value inputs", () => {
     expect(spy).toHaveBeenLastCalledWith([{ key: "a", value: 42 }]);
   });
 
-  it("integer: emits 0 for an empty input (keeps the value defined)", () => {
+  it("float: accepts decimal values (e.g. 1.5)", () => {
     const spy = vi.fn();
-    render(<ControlledEditor type="integer" initial={[{ key: "a", value: 5 }]} spy={spy} />);
+    render(<ControlledEditor type="float" initial={[{ key: "a", value: 1 }]} spy={spy} />);
+    fireEvent.change(screen.getByTestId("option-value-0"), { target: { value: "1.5" } });
+    expect(spy).toHaveBeenLastCalledWith([{ key: "a", value: 1.5 }]);
+  });
+
+  it("float: emits 0 for an empty input (keeps the value defined)", () => {
+    const spy = vi.fn();
+    render(<ControlledEditor type="float" initial={[{ key: "a", value: 5 }]} spy={spy} />);
     fireEvent.change(screen.getByTestId("option-value-0"), { target: { value: "" } });
     expect(spy).toHaveBeenLastCalledWith([{ key: "a", value: 0 }]);
   });

@@ -8,7 +8,7 @@ import { OperandEditor } from "./OperandEditor";
 
 const ALL_OPS: ComparisonOp[] = ["==", "!=", "<", "<=", ">", ">=", "IN", "IS"];
 
-const OPS_INTEGER: ComparisonOp[] = ["==", "!=", "<", "<=", ">", ">="];
+const OPS_FLOAT: ComparisonOp[] = ["==", "!=", "<", "<=", ">", ">="];
 const OPS_STRING: ComparisonOp[] = ["==", "!="];
 const OPS_ARRAY_STRING: ComparisonOp[] = ["IN", "IS"];
 
@@ -16,9 +16,10 @@ function opsForType(type: RuleVariable["type"] | undefined): {
   ops: ComparisonOp[];
   hint: string | null;
 } {
-  if (type === "integer") return { ops: OPS_INTEGER, hint: null };
+  if (type === "float") return { ops: OPS_FLOAT, hint: null };
   if (type === "string") return { ops: OPS_STRING, hint: null };
   if (type === "array_string") return { ops: OPS_ARRAY_STRING, hint: null };
+  if (type === "record_list") return { ops: [], hint: "record_list variables are not directly comparable — use aggregate functions." };
   return { ops: ALL_OPS, hint: "Left operand type unknown — all operators shown." };
 }
 

@@ -30,8 +30,8 @@ function renderComp(
 // ── Operator filtering (spec §11) ─────────────────────────────────────────────
 
 describe("ComparisonEditor — operator filtering", () => {
-  it("integer-typed left var → shows == != < <= > >= only", () => {
-    const vars = [makeVar("count", "integer")];
+  it("float-typed left var → shows == != < <= > >= only", () => {
+    const vars = [makeVar("count", "float")];
     renderComp(
       { left: { var: "count" }, op: "==", right: { lit: 0 } },
       vars,
@@ -92,7 +92,7 @@ describe("ComparisonEditor — operator filtering", () => {
   });
 
   it("does NOT show op hint when left var has a known type", () => {
-    const vars = [makeVar("x", "integer")];
+    const vars = [makeVar("x", "float")];
     renderComp({ left: { var: "x" }, op: "==", right: { lit: 0 } }, vars);
     expect(screen.queryByTestId("comparison-op-hint")).toBeNull();
   });
@@ -173,7 +173,7 @@ describe("ComparisonEditor — negative", () => {
   });
 
   it("hides no-operands hint when left var is set", () => {
-    const vars = [makeVar("x", "integer")];
+    const vars = [makeVar("x", "float")];
     renderComp({ left: { var: "x" }, op: "==", right: { lit: "" } }, vars);
     expect(screen.queryByTestId("comparison-no-operands-hint")).toBeNull();
   });

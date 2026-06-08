@@ -27,9 +27,11 @@ function freshClientWithRule(rule: Rule): { client: RulesStubClient; storageKey:
 function makeRule(overrides: Partial<Rule> = {}): Rule {
   return {
     id: `rule-${keyCounter}`,
+    key: `rule_${keyCounter}`,
     companyId: "test-co",
     name: "Test Rule",
     status: "draft",
+    version: 0,
     variables: [],
     ruleTree: null,
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -70,7 +72,7 @@ describe("RuleVariablesTab — positive", () => {
   it("shows all variables when rule has variables", () => {
     const vars: RuleVariable[] = [
       { key: "tier", name: "Tier", type: "string", required: true, isEnum: false, options: [] },
-      { key: "qty", name: "Quantity", type: "integer", required: false, isEnum: false, options: [] },
+      { key: "qty", name: "Quantity", type: "float", required: false, isEnum: false, options: [] },
     ];
     const rule = makeRule({ variables: vars });
     const { client } = freshClientWithRule(rule);
@@ -382,7 +384,7 @@ describe("RuleVariablesTab — negative (form validation)", () => {
     });
   });
 
-  it("rejects integer enum with non-numeric option value", async () => {
+  it("rejects float enum with non-numeric option value (0 is valid so no error expected)", async () => {
     const user = userEvent.setup();
     const rule = makeRule();
     const { client } = freshClientWithRule(rule);
@@ -391,7 +393,7 @@ describe("RuleVariablesTab — negative (form validation)", () => {
     await user.click(screen.getByTestId("rule-variable-add-btn"));
     await user.type(screen.getByTestId("rule-variable-key-input"), "score");
     await user.type(screen.getByTestId("rule-variable-name-input"), "Score");
-    await user.selectOptions(screen.getByTestId("rule-variable-type-select"), "integer");
+    await user.selectOptions(screen.getByTestId("rule-variable-type-select"), "float");
     await user.click(screen.getByTestId("rule-variable-isenum-checkbox"));
     await user.click(screen.getByTestId("options-add"));
     await user.type(screen.getByTestId("option-key-0"), "Low");
@@ -511,7 +513,7 @@ describe("RuleVariablesTab — edge cases", () => {
     await user.click(screen.getByTestId("rule-variable-add-btn"));
     await user.type(screen.getByTestId("rule-variable-key-input"), "score");
     await user.type(screen.getByTestId("rule-variable-name-input"), "Score");
-    await user.selectOptions(screen.getByTestId("rule-variable-type-select"), "integer");
+    await user.selectOptions(screen.getByTestId("rule-variable-type-select"), "float");
     await user.click(screen.getByTestId("rule-variable-isenum-checkbox"));
     // Add two options: values 0 and 1 (distinct).
     await user.click(screen.getByTestId("options-add"));

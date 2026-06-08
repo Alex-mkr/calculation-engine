@@ -42,6 +42,9 @@ describe("RulesPage — load on mount", () => {
       get: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      validate: vi.fn(),
+      publish: vi.fn(),
+      evaluate: vi.fn(),
     };
     render(<RulesPage client={controlledClient} />);
     // The promise hasn't resolved yet, so loading is shown.
@@ -51,13 +54,13 @@ describe("RulesPage — load on mount", () => {
       data: {
         rules: [
           {
-            id: "r1", companyId: "acme", name: "Rule A", status: "draft",
-            variables: [], ruleTree: null,
+            id: "r1", key: "rule_a", companyId: "acme", name: "Rule A", status: "draft",
+            version: 0, variables: [], ruleTree: null,
             createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
           },
           {
-            id: "r2", companyId: "corp", name: "Rule B", status: "draft",
-            variables: [], ruleTree: null,
+            id: "r2", key: "rule_b", companyId: "corp", name: "Rule B", status: "draft",
+            version: 0, variables: [], ruleTree: null,
             createdAt: "2026-01-02T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z",
           },
         ],
@@ -88,6 +91,9 @@ describe("RulesPage — load on mount", () => {
       get: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      validate: vi.fn(),
+      publish: vi.fn(),
+      evaluate: vi.fn(),
     };
     render(<RulesPage client={client} />);
     await waitFor(() =>
@@ -152,6 +158,9 @@ describe("RulesPage — create flow", () => {
       list: vi.fn().mockResolvedValue({ data: { rules: [] } }),
       get: vi.fn(),
       update: vi.fn(),
+      validate: vi.fn(),
+      publish: vi.fn(),
+      evaluate: vi.fn(),
       create: vi.fn().mockResolvedValue({
         error: { code: "rule_duplicate_name", message: "duplicate", errors: [] },
       }),

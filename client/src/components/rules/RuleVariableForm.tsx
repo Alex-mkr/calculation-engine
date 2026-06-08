@@ -122,14 +122,14 @@ export function RuleVariableForm({ initial, existingKeys, onSubmit, onCancel }: 
           }
         });
 
-        // Integer enum: every value must parse to a finite integer.
-        if (type === "integer") {
+        // Float enum: every value must parse to a finite number.
+        if (type === "float") {
           options.forEach((opt, i) => {
             const v = opt.value;
             const asNum = typeof v === "number" ? v : Number(v);
-            if (!Number.isFinite(asNum) || !Number.isInteger(asNum)) {
+            if (!Number.isFinite(asNum)) {
               if (!errs.find((e) => e.path === `options[${i}].value`)) {
-                errs.push({ path: `options[${i}].value`, code: "OPTION_VALUE_TYPE", message: "Integer enum values must be whole numbers." });
+                errs.push({ path: `options[${i}].value`, code: "OPTION_VALUE_TYPE", message: "Float enum values must be valid numbers." });
               }
             }
           });

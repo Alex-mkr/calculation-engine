@@ -61,3 +61,25 @@ DELETE FROM variable WHERE id = $1 AND company_id = $2;
 -- Used to enforce the "in use" rule on DELETE: refuse if any definition_variable
 -- row pins this variable.
 SELECT COUNT(*) FROM definition_variable WHERE variable_id = $1;
+
+-- ── variable_record_field ────────────────────────────────────────────────────
+
+-- name: InsertRecordField :exec
+INSERT INTO variable_record_field (variable_id, field_key, field_type, sort_order)
+VALUES ($1, $2, $3, $4);
+
+-- name: DeleteRecordFields :exec
+DELETE FROM variable_record_field WHERE variable_id = $1;
+
+-- name: ListRecordFieldsForVariable :many
+SELECT variable_id, field_key, field_type, sort_order
+FROM variable_record_field
+WHERE variable_id = $1
+ORDER BY sort_order ASC, field_key ASC;
+
+-- name: ListRecordFieldsForVariables :many
+-- Bulk fetch record fields for many variables in one round trip.
+SELECT variable_id, field_key, field_type, sort_order
+FROM variable_record_field
+WHERE variable_id = ANY(@variable_ids::uuid[])
+ORDER BY variable_id, sort_order ASC, field_key ASC;

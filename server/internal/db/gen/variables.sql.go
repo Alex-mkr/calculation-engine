@@ -74,6 +74,15 @@ func (q *Queries) CreateVariable(ctx context.Context, arg CreateVariableParams) 
 	return i, err
 }
 
+const deleteRecordFields = `-- name: DeleteRecordFields :exec
+DELETE FROM variable_record_field WHERE variable_id = $1
+`
+
+func (q *Queries) DeleteRecordFields(ctx context.Context, variableID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteRecordFields, variableID)
+	return err
+}
+
 const deleteVariable = `-- name: DeleteVariable :execrows
 DELETE FROM variable WHERE id = $1 AND company_id = $2
 `
@@ -126,6 +135,30 @@ func (q *Queries) GetVariableByID(ctx context.Context, arg GetVariableByIDParams
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const insertRecordField = `-- name: InsertRecordField :exec
+
+INSERT INTO variable_record_field (variable_id, field_key, field_type, sort_order)
+VALUES ($1, $2, $3, $4)
+`
+
+type InsertRecordFieldParams struct {
+	VariableID pgtype.UUID `json:"variable_id"`
+	FieldKey   string      `json:"field_key"`
+	FieldType  string      `json:"field_type"`
+	SortOrder  int32       `json:"sort_order"`
+}
+
+// ── variable_record_field ────────────────────────────────────────────────────
+func (q *Queries) InsertRecordField(ctx context.Context, arg InsertRecordFieldParams) error {
+	_, err := q.db.Exec(ctx, insertRecordField,
+		arg.VariableID,
+		arg.FieldKey,
+		arg.FieldType,
+		arg.SortOrder,
+	)
+	return err
 }
 
 const insertVariableOption = `-- name: InsertVariableOption :exec
@@ -203,6 +236,71 @@ func (q *Queries) ListOptionsForVariables(ctx context.Context, variableIds []pgt
 			&i.VariableID,
 			&i.OptionKey,
 			&i.OptionValue,
+			&i.SortOrder,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecordFieldsForVariable = `-- name: ListRecordFieldsForVariable :many
+SELECT variable_id, field_key, field_type, sort_order
+FROM variable_record_field
+WHERE variable_id = $1
+ORDER BY sort_order ASC, field_key ASC
+`
+
+func (q *Queries) ListRecordFieldsForVariable(ctx context.Context, variableID pgtype.UUID) ([]VariableRecordField, error) {
+	rows, err := q.db.Query(ctx, listRecordFieldsForVariable, variableID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []VariableRecordField{}
+	for rows.Next() {
+		var i VariableRecordField
+		if err := rows.Scan(
+			&i.VariableID,
+			&i.FieldKey,
+			&i.FieldType,
+			&i.SortOrder,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecordFieldsForVariables = `-- name: ListRecordFieldsForVariables :many
+SELECT variable_id, field_key, field_type, sort_order
+FROM variable_record_field
+WHERE variable_id = ANY($1::uuid[])
+ORDER BY variable_id, sort_order ASC, field_key ASC
+`
+
+// Bulk fetch record fields for many variables in one round trip.
+func (q *Queries) ListRecordFieldsForVariables(ctx context.Context, variableIds []pgtype.UUID) ([]VariableRecordField, error) {
+	rows, err := q.db.Query(ctx, listRecordFieldsForVariables, variableIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []VariableRecordField{}
+	for rows.Next() {
+		var i VariableRecordField
+		if err := rows.Scan(
+			&i.VariableID,
+			&i.FieldKey,
+			&i.FieldType,
 			&i.SortOrder,
 		); err != nil {
 			return nil, err

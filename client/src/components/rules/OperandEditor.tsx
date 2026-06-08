@@ -23,10 +23,10 @@ function kindOf(op: Operand): OperandKind {
   return "lit";
 }
 
-function parseIntValue(raw: string): unknown {
+function parseFloatValue(raw: string): unknown {
   if (raw === "") return "";
   const n = Number(raw);
-  return Number.isFinite(n) && Number.isInteger(n) ? n : raw;
+  return Number.isFinite(n) ? n : raw;
 }
 
 export function OperandEditor({ operand, variables, companionVar, onChange, testIdPrefix = "operand" }: Props) {
@@ -40,14 +40,14 @@ export function OperandEditor({ operand, variables, companionVar, onChange, test
 
   // Determine if enum applies: companion var is enum and has options.
   const isEnum = companionVar?.isEnum && (companionVar.options?.length ?? 0) > 0;
-  const isInteger = companionVar?.type === "integer";
+  const isFloat = companionVar?.type === "float";
 
   function handleLitChange(raw: string) {
     if (isEnum) {
       // enum: store the raw string value as-is (user picks from dropdown)
       onChange({ lit: raw });
-    } else if (isInteger) {
-      onChange({ lit: parseIntValue(raw) });
+    } else if (isFloat) {
+      onChange({ lit: parseFloatValue(raw) });
     } else {
       onChange({ lit: raw });
     }
@@ -58,8 +58,8 @@ export function OperandEditor({ operand, variables, companionVar, onChange, test
     const next = [...prev];
     if (isEnum) {
       next[idx] = raw;
-    } else if (isInteger) {
-      next[idx] = parseIntValue(raw);
+    } else if (isFloat) {
+      next[idx] = parseFloatValue(raw);
     } else {
       next[idx] = raw;
     }
@@ -148,13 +148,13 @@ export function OperandEditor({ operand, variables, companionVar, onChange, test
               type="text"
               value={String(operand.lit ?? "")}
               onChange={(e) => handleLitChange(e.target.value)}
-              placeholder={isInteger ? "integer" : "string"}
+              placeholder={isFloat ? "number" : "string"}
               className="rounded border border-zinc-300 bg-white px-2 py-1 text-sm focus:border-blue-400 focus:outline-none"
               aria-label="Literal value"
             />
-            {isInteger && typeof operand.lit === "string" && operand.lit !== "" && !Number.isInteger(Number(operand.lit)) ? (
-              <p className="mt-0.5 text-xs text-red-600" data-testid={`${testIdPrefix}-lit-int-error`}>
-                Must be a whole number.
+            {isFloat && typeof operand.lit === "string" && operand.lit !== "" && !Number.isFinite(Number(operand.lit)) ? (
+              <p className="mt-0.5 text-xs text-red-600" data-testid={`${testIdPrefix}-lit-float-error`}>
+                Must be a valid number.
               </p>
             ) : null}
           </div>
@@ -187,7 +187,7 @@ export function OperandEditor({ operand, variables, companionVar, onChange, test
                   type="text"
                   value={String(item ?? "")}
                   onChange={(e) => handleLitsItemChange(idx, e.target.value)}
-                  placeholder={isInteger ? "integer" : "string"}
+                  placeholder={isFloat ? "number" : "string"}
                   className="rounded border border-zinc-300 bg-white px-2 py-1 text-sm focus:border-blue-400 focus:outline-none"
                   aria-label={`List item ${idx}`}
                 />

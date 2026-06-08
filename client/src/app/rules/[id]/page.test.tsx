@@ -6,7 +6,8 @@
 // is where all the testable behaviour lives.
 //
 // next/navigation is fully mocked so useRouter / useSearchParams work in jsdom.
-// The rulesStub singleton is seeded via localStorage before each test.
+// The real rules-client module is replaced with the rulesStub so tests run
+// without a real backend. The stub is seeded via localStorage before each test.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -30,9 +31,20 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 
+// ── rules-client mock ─────────────────────────────────────────────────────────
+// Replace the real fetch-backed rulesClient with the localStorage stub so tests
+// work without a backend. The stub already satisfies the RulesClient interface.
+
+vi.mock("@/lib/rules-client", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/rules-client")>();
+  return {
+    ...original,
+    rulesClient: rulesStub,
+  };
+});
+
 // ── localStorage helpers ──────────────────────────────────────────────────────
-// The page imports `rulesStub` (singleton keyed at RULES_STORAGE_KEY). We seed
-// it by writing directly to that key before each test.
+// The rulesStub is keyed at RULES_STORAGE_KEY. Seed before each test.
 
 function seedRule(rule: Rule) {
   const raw = window.localStorage.getItem(RULES_STORAGE_KEY);
@@ -48,12 +60,14 @@ function clearRules() {
 
 const SAMPLE_RULE: Rule = {
   id: "rule-test-1",
+  key: "bonus_calc",
   companyId: "acme",
   name: "Bonus Calc",
   status: "draft",
+  version: 0,
   variables: [
     { key: "tier", name: "Tier", type: "string", required: true, isEnum: true, options: [{ key: "Premium", value: "premium" }] },
-    { key: "qty", name: "Quantity", type: "integer", required: true, isEnum: false, options: [] },
+    { key: "qty", name: "Quantity", type: "float", required: true, isEnum: false, options: [] },
   ],
   ruleTree: null,
   createdAt: "2026-01-01T00:00:00.000Z",
@@ -129,6 +143,28 @@ describe("RuleDetailPage — positive", () => {
     // Formula editor should be present and contain the expression
     expect(screen.getByTestId("formula-editor")).toBeInTheDocument();
     expect(screen.getByTestId("formula-expr-input")).toHaveValue("{qty} * 10");
+  });
+
+  it("?tab=evaluate shows the evaluate preview panel", async () => {
+    mockTab = "evaluate";
+    seedRule(SAMPLE_RULE);
+    render(<RuleDetailInner id="rule-test-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("evaluate-preview-tab")).toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId("rule-variables-tab")).toBeNull();
+    expect(screen.queryByTestId("rule-config-tab")).toBeNull();
+  });
+
+  it("clicking Evaluate tab calls router.replace with ?tab=evaluate", async () => {
+    const user = userEvent.setup();
+    seedRule(SAMPLE_RULE);
+    render(<RuleDetailInner id="rule-test-1" />);
+
+    await waitFor(() => expect(screen.getByTestId("tab-evaluate")).toBeInTheDocument());
+    await user.click(screen.getByTestId("tab-evaluate"));
+    expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining("tab=evaluate"));
   });
 
   it("editing the rule name in the header persists via stub", async () => {

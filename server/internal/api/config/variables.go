@@ -152,6 +152,19 @@ func (h *VariablesHandler) create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Persist record fields for record_list variables.
+	for i, f := range req.Fields {
+		if err := qtx.InsertRecordField(r.Context(), gen.InsertRecordFieldParams{
+			VariableID: row.ID,
+			FieldKey:   f.Key,
+			FieldType:  string(f.Type),
+			SortOrder:  int32(i),
+		}); err != nil {
+			api.WriteInternal(w, err)
+			return
+		}
+	}
+
 	if err := tx.Commit(r.Context()); err != nil {
 		// 23505 here is the (variable_id, option_key) collision — already
 		// caught by the validator's duplicate-option-key check, so this is a
@@ -354,6 +367,24 @@ func (h *VariablesHandler) update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	// Replace record fields wholesale (same semantics as options).
+	if err := qtx.DeleteRecordFields(r.Context(), row.ID); err != nil {
+		api.WriteInternal(w, err)
+		return
+	}
+	for i, f := range req.Fields {
+		if err := qtx.InsertRecordField(r.Context(), gen.InsertRecordFieldParams{
+			VariableID: row.ID,
+			FieldKey:   f.Key,
+			FieldType:  string(f.Type),
+			SortOrder:  int32(i),
+		}); err != nil {
+			api.WriteInternal(w, err)
+			return
+		}
+	}
+
 	if err := tx.Commit(r.Context()); err != nil {
 		api.WriteInternal(w, err)
 		return

@@ -3,7 +3,7 @@
 // OptionsEditor renders the (key, value) list for an enum variable. The shape
 // of `value` is type-dependent:
 //   - string         → text input
-//   - integer        → number input (we store the parsed number, not a string,
+//   - float          → number input (we store the parsed number, not a string,
 //                      so the API payload matches the wire DTO without an extra
 //                      coercion step at submit time)
 //   - array_string   → comma-separated text input (per the plan; no fancy
@@ -187,10 +187,14 @@ export function OptionsEditor({ type, options, onChange, errors, disabled }: Pro
 // the React-controlled input receives a stable, defined value from the get-go.
 export function blankOption(type: VarType): EnumOption {
   switch (type) {
-    case "integer":
+    case "float":
       return { key: "", value: 0 };
     case "array_string":
       return { key: "", value: [] };
+    case "record_list":
+      // record_list cannot have enum options (ENUM_ON_RECORD_LIST server error).
+      // Fallthrough to string as a safe default; the form prevents reaching here.
+      return { key: "", value: "" };
     case "string":
     default:
       return { key: "", value: "" };
@@ -225,7 +229,7 @@ function OptionValueInput({ type, value, disabled, hasError, testId, onChange }:
     "mt-1 block w-full rounded border px-2 py-1 text-sm " +
     (hasError ? "border-red-400" : "border-zinc-300");
 
-  if (type === "integer") {
+  if (type === "float") {
     const numValue = typeof value === "number" && Number.isFinite(value) ? value : 0;
     return (
       <input
@@ -233,9 +237,9 @@ function OptionValueInput({ type, value, disabled, hasError, testId, onChange }:
         value={Number.isNaN(numValue) ? "" : numValue}
         disabled={disabled}
         onChange={(e) => {
-          // The wire expects an integer; an empty input becomes 0 so the value
+          // The wire expects a float; an empty input becomes 0 so the value
           // stays defined. The server still type-checks (OPTION_VALUE_TYPE)
-          // if a non-integer slipped through.
+          // if a non-numeric value slipped through.
           const raw = e.target.value;
           if (raw === "") {
             onChange(0);
@@ -244,7 +248,7 @@ function OptionValueInput({ type, value, disabled, hasError, testId, onChange }:
           const parsed = Number(raw);
           if (Number.isFinite(parsed)) onChange(parsed);
         }}
-        step={1}
+        step="any"
         data-testid={testId}
         aria-invalid={hasError ? true : undefined}
         className={baseClass}

@@ -9,16 +9,17 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ErrorAlert } from "@/components/feedback/ErrorAlert";
+import { EvaluatePreviewTab } from "@/components/rules/EvaluatePreviewTab";
 import { RuleConfigTab } from "@/components/rules/RuleConfigTab";
 import { RuleVariablesTab } from "@/components/rules/RuleVariablesTab";
 import type { APIError } from "@/lib/domain-types";
-import { rulesStub } from "@/lib/rules-stub-client";
+import { rulesClient } from "@/lib/rules-client";
 import type { Rule } from "@/lib/rules-types";
 
-type Tab = "variables" | "config";
+type Tab = "variables" | "config" | "evaluate";
 
 function isTab(v: string | null | undefined): v is Tab {
-  return v === "variables" || v === "config";
+  return v === "variables" || v === "config" || v === "evaluate";
 }
 
 interface Props {
@@ -48,9 +49,9 @@ export function RuleDetailInner({ id }: Props) {
   const loadRule = useCallback(async () => {
     setLoading(true);
     setLoadError(undefined);
-    const r = await rulesStub.get(id);
+    const r = await rulesClient.get(id);
     if (r.error) {
-      if (r.error.code === "rule_not_found") {
+      if (r.error.code === "NOT_FOUND") {
         setNotFound(true);
       } else {
         setLoadError(r.error);
@@ -102,11 +103,11 @@ export function RuleDetailInner({ id }: Props) {
       return;
     }
     setSavingName(true);
-    const r = await rulesStub.update(rule.id, { name: trimmed });
+    const r = await rulesClient.update(rule.id, { name: trimmed });
     setSavingName(false);
     if (r.error) {
       const { code, message } = r.error;
-      if (code === "rule_name_required") {
+      if (code === "VALIDATION_FAILED") {
         setNameError("Rule name is required.");
       } else {
         setNameError(message);
@@ -281,6 +282,20 @@ export function RuleDetailInner({ id }: Props) {
           >
             Rule Config
           </button>
+          <button
+            type="button"
+            data-testid="tab-evaluate"
+            onClick={() => switchTab("evaluate")}
+            aria-current={activeTab === "evaluate" ? "page" : undefined}
+            className={
+              "pb-2 text-sm font-medium focus:outline-none " +
+              (activeTab === "evaluate"
+                ? "border-b-2 border-blue-600 text-blue-600"
+                : "text-zinc-500 hover:text-zinc-700")
+            }
+          >
+            Evaluate
+          </button>
         </nav>
       </div>
 
@@ -288,13 +303,18 @@ export function RuleDetailInner({ id }: Props) {
       {activeTab === "variables" ? (
         <RuleVariablesTab
           rule={rule}
-          rulesClient={rulesStub}
+          rulesClient={rulesClient}
           onRuleUpdated={handleRuleUpdated}
         />
+      ) : activeTab === "config" ? (
+        <RuleConfigTab
+          rule={rule}
+          rulesClient={rulesClient}
+          onSave={handleRuleUpdated}
+        />
       ) : (
-        <RuleConfigTab rule={rule} onSave={handleRuleUpdated} />
+        <EvaluatePreviewTab rule={rule} rulesClient={rulesClient} />
       )}
     </div>
   );
 }
-

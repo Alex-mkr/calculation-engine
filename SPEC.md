@@ -504,12 +504,23 @@ CREATE TABLE variable (
     company_id   TEXT NOT NULL,              -- tenancy field; not a foreign key
     key          TEXT NOT NULL,              -- referenced as {key}
     name         TEXT NOT NULL,              -- display label
-    value_type   TEXT NOT NULL,              -- 'string' | 'float' | 'array_string'
+    value_type   TEXT NOT NULL,              -- 'string' | 'float' | 'array_string' | 'record_list'
     required     BOOLEAN NOT NULL DEFAULT true,
     default_value JSONB,                     -- nullable
     is_enum      BOOLEAN NOT NULL DEFAULT false,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (company_id, key)
+);
+
+-- Declared field schema for record_list variables. One row per field; variables
+-- of any other type have zero rows here. Aggregates over a record_list type-check
+-- their #.field references against this table.
+CREATE TABLE variable_record_field (
+    variable_id  UUID NOT NULL REFERENCES variable(id) ON DELETE CASCADE,
+    field_key    TEXT NOT NULL,              -- referenced inside aggregates as #.field_key
+    field_type   TEXT NOT NULL,              -- 'string' | 'float'
+    sort_order   INT  NOT NULL DEFAULT 0,
+    PRIMARY KEY (variable_id, field_key)
 );
 
 -- Enum options: each has a key (label) and a value (used in evaluation). FR-18.

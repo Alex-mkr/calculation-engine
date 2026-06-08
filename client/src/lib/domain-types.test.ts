@@ -14,8 +14,8 @@ import {
 } from "./domain-types";
 
 describe("domain-types: VAR_TYPES", () => {
-  it("lists the three declared variable types in canonical order", () => {
-    expect(VAR_TYPES).toEqual(["string", "integer", "array_string"]);
+  it("lists the four declared variable types in canonical order", () => {
+    expect(VAR_TYPES).toEqual(["string", "float", "array_string", "record_list"]);
   });
 });
 
@@ -71,6 +71,7 @@ describe("domain-types: isOk", () => {
       default: null,
       isEnum: false,
       options: [],
+      fields: [],
       createdAt: "2026-01-01T00:00:00.000000Z",
     };
     const r: Result<Variable> = { data: v };

@@ -109,7 +109,7 @@ test("screenshots — document major surfaces", async ({ page }) => {
   await page.goto(`/rules/${ruleId}`);
   await expect(page.getByTestId("rule-variables-tab")).toBeVisible();
   await page.getByTestId("rule-variable-add-btn").click();
-  await fillAndSaveVariable(page, { key: "base_salary", name: "Base Salary", type: "integer" });
+  await fillAndSaveVariable(page, { key: "base_salary", name: "Base Salary", type: "float" });
   await page.screenshot({ path: path.join("src/tests/e2e/screenshots", "04-detail-variables.png") });
 
   // 4. Detail page — Rule Config tab with a conditional tree.
@@ -153,7 +153,7 @@ test.describe("golden path — full rule lifecycle", () => {
     await expect(page.getByTestId("rule-variable-form-panel")).toBeVisible();
     await page.getByTestId("rule-variable-key-input").fill("base_salary");
     await page.getByTestId("rule-variable-name-input").fill("Base salary");
-    await page.getByTestId("rule-variable-type-select").selectOption("integer");
+    await page.getByTestId("rule-variable-type-select").selectOption("float");
     await page.getByTestId("rule-variable-submit").click();
     await expect(page.getByTestId("rule-variable-row-base_salary")).toBeVisible();
 
@@ -483,24 +483,21 @@ test.describe("detail page — variables tab", () => {
     await expect(page.getByTestId("rule-variable-form-panel")).toBeVisible();
   });
 
-  test("integer enum with non-integer option value (float) — OPTION_VALUE_TYPE error", async ({
-    page,
-  }) => {
-    // The option value input for integer type is type="number" — Playwright can fill
-    // it with a float string. 1.5 passes the number check but fails the integer check
-    // in the validator, triggering OPTION_VALUE_TYPE.
+  test("float enum — decimal option value is accepted", async ({ page }) => {
+    // Since the type is now float (not integer), decimal values are valid enum option values.
     await page.getByTestId("rule-variable-add-btn").click();
     await page.getByTestId("rule-variable-key-input").fill("level");
     await page.getByTestId("rule-variable-name-input").fill("Level");
-    await page.getByTestId("rule-variable-type-select").selectOption("integer");
+    await page.getByTestId("rule-variable-type-select").selectOption("float");
     await page.getByTestId("rule-variable-isenum-checkbox").check();
     await page.getByTestId("options-add").click();
     await page.getByTestId("option-key-0").fill("Low");
-    // Fill with a float — the number input accepts it but the validator rejects it.
+    // Decimal value — valid for float type.
     await page.getByTestId("option-value-0").fill("1.5");
     await page.getByTestId("rule-variable-submit").click();
 
-    await expect(page.locator('[data-error-code="OPTION_VALUE_TYPE"]').first()).toBeVisible();
+    // The row should appear — decimal value was accepted by the validator.
+    await expect(page.getByTestId("rule-variable-row-level")).toBeVisible();
   });
 
   test("array_string type — isEnum checkbox is disabled", async ({ page }) => {
@@ -709,11 +706,11 @@ test.describe("detail page — rule config tab", () => {
     await expect(page.locator("[data-testid^='group-remove-child-']")).toHaveCount(1);
   });
 
-  test("operator filtering: integer var → 6 ops (no IN/IS)", async ({ page }) => {
-    // Add integer variable.
+  test("operator filtering: float var → 6 ops (no IN/IS)", async ({ page }) => {
+    // Add float variable.
     await page.getByTestId("tab-variables").click();
     await page.getByTestId("rule-variable-add-btn").click();
-    await fillAndSaveVariable(page, { key: "amount", name: "Amount", type: "integer" });
+    await fillAndSaveVariable(page, { key: "amount", name: "Amount", type: "float" });
     await page.getByTestId("tab-config").click();
 
     await page.getByTestId("rule-node-start-conditional").click();
@@ -912,3 +909,89 @@ test.describe("inline rule name editing", () => {
     await expect(page.getByTestId("rule-name-display")).toHaveText("Keep This");
   });
 });
+
+// ─── Evaluate tab ─────────────────────────────────────────────────────────────
+
+test.describe("evaluate tab", () => {
+  test("clicking Evaluate tab renders the evaluate panel", async ({ page }) => {
+    await goToClean(page);
+    await createRule(page, "acme-corp", "Eval Test");
+    await page.getByTestId("tab-evaluate").click();
+    await expect(page.getByTestId("evaluate-preview-tab")).toBeVisible();
+  });
+
+  test("unpublished rule shows warning in evaluate panel", async ({ page }) => {
+    await goToClean(page);
+    await createRule(page, "acme-corp", "Draft Rule");
+    await page.getByTestId("tab-evaluate").click();
+    await expect(page.getByTestId("evaluate-unpublished-warning")).toBeVisible();
+  });
+
+  // TODO(qa): Extend this to a full evaluate flow once the backend publish + evaluate
+  // endpoints are confirmed stable. The test below requires a real published rule.
+  test.fixme(
+    "publish rule then evaluate — shows result value and trace",
+    async ({ page }) => {
+      // Steps:
+      // 1. Create rule, add float variable base_salary.
+      // 2. Build a simple formula tree: {base_salary} * 0.1
+      // 3. Save, then click Validate → confirm valid.
+      // 4. Click Publish → status badge becomes "published".
+      // 5. Switch to Evaluate tab.
+      // 6. Enter {"base_salary": 10000} in the JSON editor.
+      // 7. Click Evaluate → result shows "1000.00".
+      // 8. Trace section is visible with formula and resolvedVars.
+    },
+  );
+});
+
+// ─── Case Types management ────────────────────────────────────────────────────
+
+// TODO(qa): These flows require the /v1/case-types backend endpoints to be landed.
+
+test.describe("case types management", () => {
+  test.fixme("create a case type with float and string values", async ({ page }) => {
+    // Steps:
+    // 1. Navigate to /case-types.
+    // 2. Click "Add case type", fill key="standard_policy", name="Standard Policy".
+    // 3. Submit — row appears in the table.
+    // 4. Click "Edit" — navigate to detail page.
+    // 5. Click "Add value", set varKey="discount", type="float", value=0.2.
+    // 6. Click Save → "Saved" flash shown.
+    // 7. Reload page → value persists.
+  });
+
+  test.fixme("delete a case type removes it from the list", async ({ page }) => {
+    // Steps:
+    // 1. Navigate to /case-types.
+    // 2. Create a case type.
+    // 3. Click Delete → row disappears.
+  });
+});
+
+// ─── BUSINESS_CASE Case 3: Discount & Quotation ──────────────────────────────
+
+// This full flow covers the Discount & Quotation use case from BUSINESS_CASE.md.
+// It requires the real backend (publish + evaluate) to be working end-to-end.
+
+test.fixme(
+  "Case 3 — Discount & Quotation: create rule, define variables, build conditional tree, publish, evaluate",
+  async ({ page }) => {
+    // Steps (per BUSINESS_CASE.md §3):
+    // 1. Create company "acme-insurance" and rule "Discount Calc".
+    // 2. Define variables: tier (string enum: gold/silver/bronze), base_price (float),
+    //    years_member (float).
+    // 3. Build conditional tree:
+    //    - IF tier == "gold" THEN {base_price} * 0.7
+    //    - ELSE IF tier == "silver" THEN {base_price} * 0.85
+    //    - ELSE {base_price}
+    // 4. Save draft → assert saved flash.
+    // 5. Validate → assert "Valid".
+    // 6. Publish → status badge becomes "published".
+    // 7. Switch to Evaluate tab, enter {"tier": "gold", "base_price": 1000}.
+    // 8. Evaluate → result is "700.00".
+    // 9. Switch tier to "silver" → result is "850.00".
+    // 10. Switch tier to "bronze" → result is "1000.00".
+    // 11. Confirm trace shows correct matchedBranch for each case.
+  },
+);

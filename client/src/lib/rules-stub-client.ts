@@ -7,9 +7,12 @@
 
 import type {
   CreateRuleRequest,
+  EvaluateRequest,
+  EvaluateResponse,
   Rule,
   RulesClient,
   UpdateRuleRequest,
+  ValidateResponse,
 } from "./rules-types";
 import type { APIError, Result } from "./domain-types";
 
@@ -107,16 +110,16 @@ export class RulesStubClient implements RulesClient {
 
   async get(id: string): Promise<Result<Rule>> {
     if (typeof window === "undefined") {
-      return err("rule_not_found", "rule not found");
+      return err("NOT_FOUND", "rule not found");
     }
     const rule = this.read().find((r) => r.id === id);
-    if (!rule) return err("rule_not_found", "rule not found");
+    if (!rule) return err("NOT_FOUND", "rule not found");
     return ok(rule);
   }
 
   async create(req: CreateRuleRequest): Promise<Result<Rule>> {
     if (typeof window === "undefined") {
-      return err("rule_not_found", "localStorage unavailable");
+      return err("NOT_FOUND", "localStorage unavailable");
     }
 
     const companyId = req.companyId.trim();
@@ -131,12 +134,15 @@ export class RulesStubClient implements RulesClient {
     const duplicate = rules.some((r) => r.companyId === companyId && r.name === name);
     if (duplicate) return err("rule_duplicate_name", "a rule with this name already exists for this company");
 
+    const key = req.key?.trim() || name.toLowerCase().replace(/[^a-z0-9_]/g, "_");
     const timestamp = now();
     const rule: Rule = {
       id: generateId(),
+      key,
       companyId,
       name,
       status: "draft",
+      version: 0,
       variables: [],
       ruleTree: null,
       createdAt: timestamp,
@@ -148,12 +154,12 @@ export class RulesStubClient implements RulesClient {
 
   async update(id: string, req: UpdateRuleRequest): Promise<Result<Rule>> {
     if (typeof window === "undefined") {
-      return err("rule_not_found", "localStorage unavailable");
+      return err("NOT_FOUND", "localStorage unavailable");
     }
 
     const rules = this.read();
     const index = rules.findIndex((r) => r.id === id);
-    if (index === -1) return err("rule_not_found", "rule not found");
+    if (index === -1) return err("NOT_FOUND", "rule not found");
 
     // Validate fields present in the request before mutating.
     if (req.name !== undefined) {
@@ -176,6 +182,40 @@ export class RulesStubClient implements RulesClient {
     next[index] = updated;
     this.write(next);
     return ok(updated);
+  }
+
+  // validate is a no-op stub — always returns valid. The real client calls
+  // POST /v1/definitions/{id}/validate; tests override this method.
+  async validate(_id: string, _body: UpdateRuleRequest): Promise<Result<ValidateResponse>> {
+    return ok({ valid: true, errors: [] });
+  }
+
+  // publish marks the rule as published in the stub (no real versioning).
+  async publish(id: string): Promise<Result<Rule>> {
+    if (typeof window === "undefined") {
+      return err("NOT_FOUND", "localStorage unavailable");
+    }
+    const rules = this.read();
+    const index = rules.findIndex((r) => r.id === id);
+    if (index === -1) return err("NOT_FOUND", "rule not found");
+
+    const existing = rules[index];
+    const updated: Rule = {
+      ...existing,
+      status: "published",
+      version: (existing.version ?? 0) + 1,
+      updatedAt: now(),
+    };
+    const next = [...rules];
+    next[index] = updated;
+    this.write(next);
+    return ok(updated);
+  }
+
+  // evaluate is a stub — returns a placeholder value. The real client calls
+  // POST /v1/integration/rules/{key}/evaluate.
+  async evaluate(_key: string, _body: EvaluateRequest): Promise<Result<EvaluateResponse>> {
+    return ok({ value: "0", ruleVersion: 0 });
   }
 }
 

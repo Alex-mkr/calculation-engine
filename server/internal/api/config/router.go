@@ -24,5 +24,7 @@ func NewRouter(deps Deps) http.Handler {
 	r := chi.NewRouter()
 	r.Use(tenancy.Middleware)
 	NewVariablesHandler(deps.DB).Mount(r)
+	NewDefinitionsHandler(deps.DB).Mount(r)
+	NewCaseTypesHandler(deps.DB).Mount(r)
 	return r
 }

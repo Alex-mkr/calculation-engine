@@ -11,9 +11,6 @@ import (
 	"github.com/mekari/calculation-engine/server/internal/validator"
 )
 
-// TestValidateCreate_Positive walks each variable type along the happy path so
-// any future change to validator wiring blows up loudly if it silently rejects
-// a previously-accepted shape.
 func TestValidateCreate_Positive(t *testing.T) {
 	t.Parallel()
 
@@ -29,16 +26,23 @@ func TestValidateCreate_Positive(t *testing.T) {
 			},
 		},
 		{
-			name: "plain integer variable with default 5",
+			name: "plain float variable with default 5",
 			req: validator.CreateRequest{
-				Key: "quantity", Name: "Quantity", Type: domain.VarTypeInteger,
+				Key: "quantity", Name: "Quantity", Type: domain.VarTypeFloat,
 				Required: false, Default: float64(5), DefaultPresent: true,
 			},
 		},
 		{
-			name: "integer variable with explicit null default",
+			name: "plain float variable with fractional default 1.5",
 			req: validator.CreateRequest{
-				Key: "quantity", Name: "Quantity", Type: domain.VarTypeInteger,
+				Key: "rate", Name: "Rate", Type: domain.VarTypeFloat,
+				Required: false, Default: float64(1.5), DefaultPresent: true,
+			},
+		},
+		{
+			name: "float variable with explicit null default",
+			req: validator.CreateRequest{
+				Key: "quantity", Name: "Quantity", Type: domain.VarTypeFloat,
 				Required: false, Default: nil, DefaultPresent: true,
 			},
 		},
@@ -61,13 +65,13 @@ func TestValidateCreate_Positive(t *testing.T) {
 			},
 		},
 		{
-			name: "enum integer with two options",
+			name: "enum float with two options",
 			req: validator.CreateRequest{
-				Key: "tier_id", Name: "Tier ID", Type: domain.VarTypeInteger,
+				Key: "region", Name: "Region", Type: domain.VarTypeFloat,
 				Required: true, IsEnum: true,
 				Options: []validator.OptionDTO{
-					{Key: "Gold", Value: float64(1)},
-					{Key: "Silver", Value: float64(2)},
+					{Key: "Metro", Value: float64(130)},
+					{Key: "Urban", Value: float64(110)},
 				},
 			},
 		},
@@ -82,6 +86,18 @@ func TestValidateCreate_Positive(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "record_list with float + string fields",
+			req: validator.CreateRequest{
+				Key: "vehicles", Name: "Vehicles", Type: domain.VarTypeRecordList,
+				Required: true,
+				Fields: []validator.FieldDTO{
+					{Key: "value", Type: domain.VarTypeFloat},
+					{Key: "region", Type: domain.VarTypeFloat},
+					{Key: "coverage", Type: domain.VarTypeString},
+				},
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -92,8 +108,6 @@ func TestValidateCreate_Positive(t *testing.T) {
 	}
 }
 
-// TestValidateCreate_Negative is one row per error code from the plan's table.
-// If you add an error code to validator.variables.go, add a row here.
 func TestValidateCreate_Negative(t *testing.T) {
 	t.Parallel()
 
@@ -154,6 +168,11 @@ func TestValidateCreate_Negative(t *testing.T) {
 			wantCode: validator.CodeInvalidType, wantPath: "type",
 		},
 		{
+			name:     "old integer type rejected",
+			req:      validator.CreateRequest{Key: "tier", Name: "n", Type: "integer"},
+			wantCode: validator.CodeInvalidType, wantPath: "type",
+		},
+		{
 			name: "enum requires at least one option",
 			req: validator.CreateRequest{
 				Key: "tier", Name: "n", Type: domain.VarTypeString,
@@ -200,18 +219,18 @@ func TestValidateCreate_Negative(t *testing.T) {
 			wantCode: validator.CodeDuplicateOptionValue, wantPath: "options[1].value",
 		},
 		{
-			name: "duplicate option value (integer)",
+			name: "duplicate option value (float)",
 			req: validator.CreateRequest{
-				Key: "tier", Name: "n", Type: domain.VarTypeInteger, IsEnum: true,
+				Key: "tier", Name: "n", Type: domain.VarTypeFloat, IsEnum: true,
 				Options: []validator.OptionDTO{
-					{Key: "A", Value: float64(1)},
-					{Key: "B", Value: float64(1)},
+					{Key: "A", Value: float64(1.5)},
+					{Key: "B", Value: float64(1.5)},
 				},
 			},
 			wantCode: validator.CodeDuplicateOptionValue, wantPath: "options[1].value",
 		},
 		{
-			name: "option value type mismatch (string variable, int value)",
+			name: "option value type mismatch (string variable, float value)",
 			req: validator.CreateRequest{
 				Key: "tier", Name: "n", Type: domain.VarTypeString, IsEnum: true,
 				Options: []validator.OptionDTO{{Key: "A", Value: float64(1)}},
@@ -219,18 +238,10 @@ func TestValidateCreate_Negative(t *testing.T) {
 			wantCode: validator.CodeOptionValueType, wantPath: "options[0].value",
 		},
 		{
-			name: "option value type mismatch (integer variable, string value)",
+			name: "option value type mismatch (float variable, string value)",
 			req: validator.CreateRequest{
-				Key: "tier", Name: "n", Type: domain.VarTypeInteger, IsEnum: true,
+				Key: "tier", Name: "n", Type: domain.VarTypeFloat, IsEnum: true,
 				Options: []validator.OptionDTO{{Key: "A", Value: "one"}},
-			},
-			wantCode: validator.CodeOptionValueType, wantPath: "options[0].value",
-		},
-		{
-			name: "option value type mismatch (integer variable, 1.5)",
-			req: validator.CreateRequest{
-				Key: "tier", Name: "n", Type: domain.VarTypeInteger, IsEnum: true,
-				Options: []validator.OptionDTO{{Key: "A", Value: float64(1.5)}},
 			},
 			wantCode: validator.CodeOptionValueType, wantPath: "options[0].value",
 		},
@@ -251,7 +262,7 @@ func TestValidateCreate_Negative(t *testing.T) {
 			wantCode: validator.CodeOptionValueType, wantPath: "options[0].value",
 		},
 		{
-			name: "default type mismatch (string variable, int default)",
+			name: "default type mismatch (string variable, float default)",
 			req: validator.CreateRequest{
 				Key: "tier", Name: "n", Type: domain.VarTypeString,
 				Default: float64(1), DefaultPresent: true,
@@ -259,9 +270,9 @@ func TestValidateCreate_Negative(t *testing.T) {
 			wantCode: validator.CodeDefaultType, wantPath: "default",
 		},
 		{
-			name: "default type mismatch (integer variable, string default)",
+			name: "default type mismatch (float variable, string default)",
 			req: validator.CreateRequest{
-				Key: "qty", Name: "n", Type: domain.VarTypeInteger,
+				Key: "qty", Name: "n", Type: domain.VarTypeFloat,
 				Default: "five", DefaultPresent: true,
 			},
 			wantCode: validator.CodeDefaultType, wantPath: "default",
@@ -273,6 +284,66 @@ func TestValidateCreate_Negative(t *testing.T) {
 				Default: "gold", DefaultPresent: true,
 			},
 			wantCode: validator.CodeDefaultType, wantPath: "default",
+		},
+		{
+			name: "default not allowed (record_list)",
+			req: validator.CreateRequest{
+				Key: "rl", Name: "n", Type: domain.VarTypeRecordList,
+				Fields:  []validator.FieldDTO{{Key: "amount", Type: domain.VarTypeFloat}},
+				Default: []any{}, DefaultPresent: true,
+			},
+			wantCode: validator.CodeDefaultType, wantPath: "default",
+		},
+		{
+			name: "record_list missing fields",
+			req: validator.CreateRequest{
+				Key: "rl", Name: "n", Type: domain.VarTypeRecordList,
+			},
+			wantCode: validator.CodeFieldsRequired, wantPath: "fields",
+		},
+		{
+			name: "record_list cannot be enum",
+			req: validator.CreateRequest{
+				Key: "rl", Name: "n", Type: domain.VarTypeRecordList,
+				Fields: []validator.FieldDTO{{Key: "amount", Type: domain.VarTypeFloat}},
+				IsEnum: true,
+			},
+			wantCode: validator.CodeEnumOnRecordList, wantPath: "isEnum",
+		},
+		{
+			name: "fields not allowed on non-record_list",
+			req: validator.CreateRequest{
+				Key: "tier", Name: "n", Type: domain.VarTypeString,
+				Fields: []validator.FieldDTO{{Key: "amount", Type: domain.VarTypeFloat}},
+			},
+			wantCode: validator.CodeFieldsNotAllowed, wantPath: "fields",
+		},
+		{
+			name: "record_list invalid field type",
+			req: validator.CreateRequest{
+				Key: "rl", Name: "n", Type: domain.VarTypeRecordList,
+				Fields: []validator.FieldDTO{{Key: "amount", Type: "array_string"}},
+			},
+			wantCode: validator.CodeInvalidFieldType, wantPath: "fields[0].type",
+		},
+		{
+			name: "record_list duplicate field key",
+			req: validator.CreateRequest{
+				Key: "rl", Name: "n", Type: domain.VarTypeRecordList,
+				Fields: []validator.FieldDTO{
+					{Key: "amount", Type: domain.VarTypeFloat},
+					{Key: "amount", Type: domain.VarTypeString},
+				},
+			},
+			wantCode: validator.CodeDuplicateFieldKey, wantPath: "fields[1].key",
+		},
+		{
+			name: "record_list invalid field key",
+			req: validator.CreateRequest{
+				Key: "rl", Name: "n", Type: domain.VarTypeRecordList,
+				Fields: []validator.FieldDTO{{Key: "Amount-1", Type: domain.VarTypeFloat}},
+			},
+			wantCode: validator.CodeInvalidFieldKey, wantPath: "fields[0].key",
 		},
 	}
 
@@ -290,9 +361,6 @@ func TestValidateCreate_Negative(t *testing.T) {
 	}
 }
 
-// TestValidateCreate_Edge collects the boundary conditions called out in the
-// plan: unicode names, exactly-at-limit values, large enum lists, default-null
-// vs default-omitted distinction.
 func TestValidateCreate_Edge(t *testing.T) {
 	t.Parallel()
 
@@ -305,7 +373,7 @@ func TestValidateCreate_Edge(t *testing.T) {
 
 	t.Run("key exactly 63 chars is accepted", func(t *testing.T) {
 		req := validator.CreateRequest{
-			Key:  "a" + strings.Repeat("b", 62), // 1 + 62 = 63
+			Key:  "a" + strings.Repeat("b", 62),
 			Name: "n", Type: domain.VarTypeString,
 		}
 		require.Equal(t, 63, len(req.Key))
@@ -347,17 +415,15 @@ func TestValidateCreate_Edge(t *testing.T) {
 	})
 
 	t.Run("default omitted is NOT a default-type error", func(t *testing.T) {
-		// Critical regression check: omitting "default" must not trigger a
-		// type check. DefaultPresent=false short-circuits the rule.
 		req := validator.CreateRequest{
-			Key: "tier", Name: "n", Type: domain.VarTypeInteger,
+			Key: "tier", Name: "n", Type: domain.VarTypeFloat,
 			Default: nil, DefaultPresent: false,
 		}
 		assert.Empty(t, validator.ValidateCreate(&req))
 	})
 
-	t.Run("default explicit null is accepted across types", func(t *testing.T) {
-		for _, vt := range domain.AllVarTypes {
+	t.Run("default explicit null is accepted on non-record_list", func(t *testing.T) {
+		for _, vt := range []domain.VarType{domain.VarTypeString, domain.VarTypeFloat, domain.VarTypeArrayString} {
 			req := validator.CreateRequest{
 				Key: "v", Name: "n", Type: vt,
 				Default: nil, DefaultPresent: true,
@@ -366,12 +432,14 @@ func TestValidateCreate_Edge(t *testing.T) {
 		}
 	})
 
-	t.Run("integer default as JSON-decoded float64 with no fraction accepted", func(t *testing.T) {
-		req := validator.CreateRequest{
-			Key: "qty", Name: "n", Type: domain.VarTypeInteger,
-			Default: float64(42), DefaultPresent: true,
+	t.Run("float default as JSON-decoded float64 accepted (both whole and fractional)", func(t *testing.T) {
+		for _, v := range []float64{42, 1.5, 0.0001, -3.14} {
+			req := validator.CreateRequest{
+				Key: "rate", Name: "n", Type: domain.VarTypeFloat,
+				Default: v, DefaultPresent: true,
+			}
+			assert.Empty(t, validator.ValidateCreate(&req), "value=%v", v)
 		}
-		assert.Empty(t, validator.ValidateCreate(&req))
 	})
 
 	t.Run("array_string default empty list accepted", func(t *testing.T) {
@@ -387,7 +455,6 @@ func TestValidateCreate_Edge(t *testing.T) {
 			Key: "1bad", Name: "", Type: "",
 		}
 		errs := validator.ValidateCreate(&req)
-		// key + name + type all flagged at once.
 		assert.True(t, containsCode(errs, validator.CodeInvalidKey))
 		assert.True(t, containsCode(errs, validator.CodeInvalidName))
 		assert.True(t, containsCode(errs, validator.CodeInvalidType))
@@ -395,8 +462,6 @@ func TestValidateCreate_Edge(t *testing.T) {
 	})
 }
 
-// TestValidateUpdate_Immutable confirms that the validator treats key/type as
-// immutable when the caller supplies them.
 func TestValidateUpdate_Immutable(t *testing.T) {
 	t.Parallel()
 
@@ -420,7 +485,7 @@ func TestValidateUpdate_Immutable(t *testing.T) {
 	t.Run("changing type returns IMMUTABLE_FIELD", func(t *testing.T) {
 		req := validator.UpdateRequest{
 			Key: "tier", KeyPresent: true,
-			Name: "Customer Tier", Type: domain.VarTypeInteger, TypePresent: true,
+			Name: "Customer Tier", Type: domain.VarTypeFloat, TypePresent: true,
 		}
 		errs := validator.ValidateUpdate(&req, existing)
 		require.NotEmpty(t, errs)
@@ -445,7 +510,7 @@ func TestValidateUpdate_Immutable(t *testing.T) {
 	t.Run("update still runs option type checks against existing type", func(t *testing.T) {
 		req := validator.UpdateRequest{
 			Name: "Customer Tier", IsEnum: true,
-			Options: []validator.OptionDTO{{Key: "Bad", Value: float64(1)}}, // int into a string var
+			Options: []validator.OptionDTO{{Key: "Bad", Value: float64(1)}},
 		}
 		errs := validator.ValidateUpdate(&req, existing)
 		require.NotEmpty(t, errs)
@@ -473,7 +538,6 @@ func containsPath(errs []validator.FieldError, path string) bool {
 	return false
 }
 
-// intToStr is a tiny strconv-free helper to keep test imports minimal.
 func intToStr(n int) string {
 	if n == 0 {
 		return "0"
