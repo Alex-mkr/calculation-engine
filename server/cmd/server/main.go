@@ -6,7 +6,7 @@
 //
 // This file is intentionally thin: it wires config -> pgxpool -> router and starts the
 // HTTP server. Domain logic lives in internal/. Handlers, validation, the engine, and
-// persistence are added by the backend-engineer agent per .claude/agents/backend-engineer.md.
+// persistence are added per .claude/agents/backend-engineer.md.
 package main
 
 import (
@@ -23,7 +23,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/mekari/calculation-engine/server/internal/config"
+	"github.com/mekari/calculation-engine/server/internal/api/config"
+	appconfig "github.com/mekari/calculation-engine/server/internal/config"
+	"github.com/mekari/calculation-engine/server/internal/db"
 	"github.com/mekari/calculation-engine/server/internal/observability"
 )
 
@@ -35,13 +37,24 @@ func main() {
 }
 
 func run() error {
-	cfg, err := config.Load()
+	cfg, err := appconfig.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
 
 	logger := observability.NewLogger(cfg.Env, cfg.LogLevel)
 	slog.SetDefault(logger)
+
+	// Build the pgx pool up front so boot fails fast on bad creds. The pool is
+	// shared across all handlers; pgxpool is goroutine-safe.
+	bootCtx, bootCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer bootCancel()
+	pool, err := db.NewPool(bootCtx, cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer pool.Close()
+	database := db.New(pool)
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
@@ -50,25 +63,37 @@ func run() error {
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(cfg.HTTPRequestTimeout))
 
-	// Liveness + readiness. Liveness is process-up; readiness will gain DB checks
-	// when the backend-engineer agent wires the pgxpool.
+	// Liveness: process-up only. No external dependencies — answers true even
+	// when Postgres is down (orchestrator uses readiness for traffic gating).
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
-	r.Get("/readyz", func(w http.ResponseWriter, _ *http.Request) {
+
+	// Readiness: pings the database. Returns 503 when the DB is unreachable so
+	// load balancers stop sending traffic until the dependency recovers.
+	r.Get("/readyz", func(w http.ResponseWriter, req *http.Request) {
+		ctx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
+		defer cancel()
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		if err := pool.Ping(ctx); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"not-ready","error":"database unavailable"}`))
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ready"}`))
 	})
 
-	// v1 surfaces. Route mounts are placeholders; handlers are added in
-	// server/internal/api/{config,integration} by the backend-engineer agent.
 	r.Route("/v1", func(r chi.Router) {
 		// Configuration API (internal): variables, definitions, case-types.
-		// r.Mount("/", configapi.NewRouter(deps))
+		// The /variables resource ships in this slice; definitions and
+		// case-types land in their own plans.
+		r.Mount("/", config.NewRouter(config.Deps{DB: database}))
 
-		// External Integration API (public): list, detail, evaluate.
-		// r.Mount("/integration", integrationapi.NewRouter(deps))
+		// External Integration API (public): list, detail, evaluate. Not yet
+		// implemented — see docs/plans/ for the slice that lands these.
 	})
 
 	addr := ":" + cfg.HTTPPort

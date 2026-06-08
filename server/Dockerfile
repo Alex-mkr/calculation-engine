@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # ─── Base ───────────────────────────────────────────────────────────────────
-FROM golang:1.23-alpine AS base
+FROM golang:1.25-alpine AS base
 WORKDIR /src
 RUN apk add --no-cache git ca-certificates
 ENV CGO_ENABLED=0 \

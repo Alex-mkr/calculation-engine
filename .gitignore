@@ -14,9 +14,11 @@ Thumbs.db
 
 # Go
 server/tmp/
-server/internal/db/gen/
 server/coverage.out
 server/coverage.html
+# Note: server/internal/db/gen/ IS committed (sqlc-generated, regenerated via
+# `make sqlc` when .sql files change). Reviewers see the code being executed
+# and a fresh clone builds without needing sqlc installed.
 
 # Node
 node_modules/

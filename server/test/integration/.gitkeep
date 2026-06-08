@@ -1,5 +1,0 @@
-# Integration tests run against a real Postgres started via ory/dockertest.
-# NO database mocks. See .claude/agents/qa-engineer.md for the canonical test policy.
-#
-# Tag integration tests with `//go:build integration` so they're excluded from `go test ./...`
-# unless explicitly enabled by `make test-backend-int`.

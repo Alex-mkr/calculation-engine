@@ -1,3 +1,0 @@
-# Domain types live here: RuleNode, Condition, Comparison, LogicalGroup, Operand,
-# VariableDef, EnumOption. See README.md §7 for the canonical shapes. The backend-engineer
-# agent implements these; this package depends on no other internal package.
