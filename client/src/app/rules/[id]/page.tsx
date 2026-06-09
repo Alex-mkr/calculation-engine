@@ -1,34 +1,123 @@
 "use client";
 
-// Rule detail page — placeholder for R5.
-// Navigation from the Rules list already lands here; R5 will build the
-// four-tab detail UI (Rule Info, Variables, Logic, Evaluate).
+// Rule detail page — R5.
+// params is a Promise in Next.js 16; unwrap with React.use() per AGENTS.md.
+// Loads the rule once on mount; delegates all UI to <RuleDetail>.
 
-import { use } from "react";
+import { use, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { usePixelReady } from "@/ds";
+import { EmptyState } from "@/components/common";
+import { Button } from "@/ds";
+import { RuleDetail } from "@/components/rules/RuleDetail";
+import { api } from "@/lib/api";
+import type { RuleDetailData } from "@/components/rules/RuleDetail/types";
 
 interface RuleDetailPageProps {
   params: Promise<{ id: string }>;
 }
 
+type LoadState = "loading" | "not_found" | "error" | "ready";
+
 export default function RuleDetailPage({ params }: RuleDetailPageProps) {
   // params is a Promise in Next.js 16 — unwrap with React.use() per AGENTS.md.
   const { id } = use(params);
+  const pixelReady = usePixelReady();
+  const router = useRouter();
 
-  return (
-    <div
-      data-testid="rule-detail-placeholder"
-      style={{
-        maxWidth: 1100,
-        margin: "0 auto",
-        padding: "40px 32px",
-      }}
-    >
-      <span
-        className="pxl-body"
-        style={{ color: "var(--pxl-text-secondary)" }}
+  const [loadState, setLoadState] = useState<LoadState>("loading");
+  const [rule, setRule] = useState<RuleDetailData | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      const result = await api.definitions.get(id);
+      if (result.error) {
+        if (result.error.code === "NOT_FOUND") {
+          setLoadState("not_found");
+        } else {
+          setLoadState("error");
+        }
+        return;
+      }
+      const d = result.data;
+      setRule({
+        id: d.id,
+        key: d.key,
+        name: d.name,
+        description: d.description ?? "",
+        companyId: d.companyId ?? "",
+        createdAt: d.createdAt,
+        variables: d.variables ?? [],
+        status: d.status,
+      });
+      setLoadState("ready");
+    })();
+  }, [id]);
+
+  // Skeleton: DS not ready or rule still loading.
+  if (!pixelReady || loadState === "loading") {
+    return (
+      <div
+        data-testid="rule-detail-loading"
+        style={{
+          minHeight: 200,
+          background: "var(--pxl-surface-subtle, #f8fafc)",
+        }}
+      />
+    );
+  }
+
+  if (loadState === "not_found") {
+    return (
+      <div
+        style={{
+          maxWidth: 1100,
+          margin: "0 auto",
+          padding: "40px 32px",
+        }}
       >
-        Rule detail for <code>{id}</code> — coming in R5.
-      </span>
-    </div>
-  );
+        <EmptyState
+          icon="alertCircle"
+          title="Rule not found"
+          message="This rule may have been deleted or the URL is incorrect."
+          action={
+            <Button
+              variant="secondary"
+              onClick={() => router.push("/")}
+            >
+              Back to all rules
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  if (loadState === "error" || !rule) {
+    return (
+      <div
+        style={{
+          maxWidth: 1100,
+          margin: "0 auto",
+          padding: "40px 32px",
+        }}
+      >
+        <EmptyState
+          icon="alertTriangle"
+          title="Failed to load rule"
+          message="There was an error loading this rule. Please try again."
+          action={
+            <Button
+              variant="secondary"
+              onClick={() => router.push("/")}
+            >
+              Back to all rules
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  return <RuleDetail initial={rule} />;
 }

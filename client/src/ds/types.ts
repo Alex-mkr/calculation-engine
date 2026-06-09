@@ -26,11 +26,15 @@ export interface InputProps {
   placeholder?: string;
   value?: string;
   onChange?: ChangeEventHandler<HTMLInputElement>;
+  onBlur?: React.FocusEventHandler<HTMLInputElement>;
   prefix?: ReactNode;
   suffix?: ReactNode;
   required?: boolean;
   disabled?: boolean;
   type?: string;
+  caption?: string;
+  error?: string;
+  "data-testid"?: string;
 }
 
 // ─── Select ───────────────────────────────────────────────────────────────────
@@ -63,9 +67,19 @@ export interface CardProps {
 
 // ─── Tabs / Tab ───────────────────────────────────────────────────────────────
 
+export interface TabItem {
+  id: string;
+  label: string;
+  badge?: number;
+}
+
 export interface TabsProps {
+  items?: TabItem[];
+  activeId?: string;
+  onChange?: (id: string) => void;
+  style?: React.CSSProperties;
+  // Legacy children-based API (kept so existing code is not broken).
   value?: string;
-  onChange?: (value: string) => void;
   children?: ReactNode;
 }
 

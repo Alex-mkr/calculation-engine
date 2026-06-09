@@ -74,6 +74,7 @@ export type {
   CardProps,
   CardElevation,
   TabsProps,
+  TabItem,
   TabProps,
   BadgeProps,
   BadgeVariant,
