@@ -40,6 +40,17 @@ export default function RuleDetailPage({ params }: RuleDetailPageProps) {
         return;
       }
       const d = result.data;
+      // The rule tree lives on the draft version when one exists, otherwise on
+      // the latest published version. Falling back to `d.ruleTree` keeps
+      // backwards compat with the older flat shape the list endpoint uses.
+      const latestPublished = (d.versions ?? [])
+        .filter((v) => v.status === "published")
+        .sort((a, b) => b.version - a.version)[0];
+      const ruleTree =
+        d.draft?.ruleTree ??
+        latestPublished?.ruleTree ??
+        d.ruleTree ??
+        null;
       setRule({
         id: d.id,
         key: d.key,
@@ -49,7 +60,7 @@ export default function RuleDetailPage({ params }: RuleDetailPageProps) {
         createdAt: d.createdAt,
         variables: d.variables ?? [],
         status: d.status,
-        ruleTree: d.ruleTree ?? null,
+        ruleTree,
       });
       setLoadState("ready");
     })();

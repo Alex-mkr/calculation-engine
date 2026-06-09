@@ -27,6 +27,19 @@ export interface DefinitionVersion {
   variables: DefinitionVariable[];
 }
 
+// Single version row as returned in `draft` and inside `versions[]` on the
+// definition-detail endpoint. The Configuration API serialises the rule tree
+// here, never on the parent Definition object — see
+// server/internal/api/config/definitions.go VersionResponse.
+export interface VersionRow {
+  id: string;
+  version: number;
+  status: "draft" | "published" | "archived";
+  ruleTree: RuleNode | null;
+  referencedVars: string[];
+  createdAt: string;
+}
+
 export interface Definition {
   id: string;
   key: string;
@@ -35,8 +48,14 @@ export interface Definition {
   companyId: string;
   createdAt: string;
   updatedAt?: string;
+  // Detail-endpoint layout (GET /v1/definitions/{id}): the open draft (if any)
+  // plus the full version history. The rule tree lives on `draft.ruleTree`,
+  // NOT at the top level.
+  draft?: VersionRow | null;
+  versions?: VersionRow[];
+  // Legacy/list-endpoint flat layout — kept optional for backwards-compat
+  // with the rules list response that doesn't fan out per-version.
   latestVersion?: DefinitionVersion;
-  // Flat layout used in list responses.
   version?: number;
   status?: "draft" | "published";
   ruleTree?: RuleNode | null;
