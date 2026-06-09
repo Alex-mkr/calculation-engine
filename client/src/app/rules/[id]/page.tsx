@@ -49,6 +49,7 @@ export default function RuleDetailPage({ params }: RuleDetailPageProps) {
         createdAt: d.createdAt,
         variables: d.variables ?? [],
         status: d.status,
+        ruleTree: d.ruleTree ?? null,
       });
       setLoadState("ready");
     })();

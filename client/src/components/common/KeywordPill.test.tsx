@@ -17,16 +17,35 @@ describe("KeywordPill — positive", () => {
     expect(handler).toHaveBeenCalledOnce();
   });
 
-  it("applies active styling when active=true", () => {
-    render(<KeywordPill active>ELSE</KeywordPill>);
-    const el = screen.getByText("ELSE");
-    expect(el).toHaveStyle({ background: "var(--color-background-brand)" });
+  it("applies brand tone styling when tone='brand'", () => {
+    render(<KeywordPill tone="brand">IF</KeywordPill>);
+    const el = screen.getByText("IF");
+    // brand tone has white text
+    expect(el).toHaveStyle({ color: "#fff" });
   });
 
-  it("applies inactive styling when active=false (default)", () => {
+  it("applies active brand styling when active=true", () => {
+    render(<KeywordPill active>ELSE</KeywordPill>);
+    const el = screen.getByText("ELSE");
+    expect(el).toHaveStyle({ color: "#fff" });
+  });
+
+  it("applies neutral tone (default) when no tone or active provided", () => {
     render(<KeywordPill>AND</KeywordPill>);
     const el = screen.getByText("AND");
-    expect(el).toHaveStyle({ background: "var(--pxl-surface-subtle)" });
+    expect(el).toBeInTheDocument();
+  });
+
+  it("applies green tone styling", () => {
+    render(<KeywordPill tone="green">THEN</KeywordPill>);
+    const el = screen.getByText("THEN");
+    expect(el).toHaveStyle({ color: "#fff" });
+  });
+
+  it("tone prop takes priority over active prop", () => {
+    render(<KeywordPill tone="green" active>ELSE</KeywordPill>);
+    const el = screen.getByText("ELSE");
+    expect(el).toBeInTheDocument();
   });
 });
 

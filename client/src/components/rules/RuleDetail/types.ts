@@ -15,6 +15,7 @@ export type RuleDetailData = Pick<
   | "createdAt"
   | "variables"
   | "status"
+  | "ruleTree"
 >;
 
 /** Patch shape accepted by useRuleDetail.save(). */
