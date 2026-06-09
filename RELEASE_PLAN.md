@@ -227,3 +227,18 @@ These were considered and explicitly pushed beyond R8 to keep the release cadenc
 - **Trace UI for cross-rule reference chains.**
 
 Each of the above lands as its own focused PR once the core rebuild is stable.
+
+---
+
+## 5. Status — R1–R8 complete
+
+| Release | Summary |
+|---|---|
+| **R1** | Backend schema aligned with mockup: `description`, `company_id`, `element_values` columns; `VariableDef.Description` + `Elements` domain fields; sqlc regenerated; validator extended. |
+| **R2** | Configuration API gaps: `PUT /definitions/{id}`, `DELETE /definitions/{id}`, `POST /definitions/{id}/evaluate-preview`; variable create/update extended with `description` + `elements`; integration tests green. |
+| **R3** | Frontend foundation: vendored Mekari Pixel DS, Next.js 16 client shell, typed `@/ds` façade, old admin shell removed, `@/lib/api` refactored into per-resource files. |
+| **R4** | Rules list screen: `<RulesTable>`, `<CreateRuleModal>`, `<DeleteRuleConfirm>`, Playwright spec for create + delete. |
+| **R5** | Rule detail shell + Rule Info tab: four-tab layout, `useRuleDetail` hook with debounced PUT, Playwright spec for edit + refresh. |
+| **R6** | Variables tab: per-type sub-editors (EnumOptions, ArrayElements, RecordFields), validation, Playwright spec for all six variable types. |
+| **R7** | Logic tab: recursive branch/condition builder, FormulaEditor with chip tokens, auto-save + explicit Validate, transform layer for backend ↔ UI shape, Playwright spec for Case 1 authoring. |
+| **R8** | Evaluate tab: per-variable typed inputs, Calculate/Clear/Fill sample, real engine call via `evaluate-preview`, decimal result displayed verbatim, step-by-step trace; Vitest + Playwright E2E for BUSINESS_CASE Case 1B and 1E; README refreshed. |

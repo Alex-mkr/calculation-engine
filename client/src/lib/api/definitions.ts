@@ -83,18 +83,26 @@ export interface EvaluatePreviewRequest {
   trace?: boolean;
 }
 
-export interface TraceNode {
-  path?: string;
-  matchedBranch?: number;
-  conditions?: Array<{ path: string; result: boolean }>;
-  formula?: string;
-  resolvedVars?: Record<string, unknown>;
+// BranchTrace mirrors engine.BranchTrace in server/internal/engine/evaluate.go
+export interface BranchTrace {
+  path: string;
+  matchedBranch: number; // -1 = else branch
+  condition: boolean;
 }
+
+// Trace mirrors engine.Trace — the top-level trace object returned by the engine.
+export interface Trace {
+  branches?: BranchTrace[];
+  formula?: string;
+  value?: string;
+}
+
+// Legacy alias kept for callers that imported TraceNode by name.
+export type TraceNode = Trace;
 
 export interface EvaluatePreviewResponse {
   value: string;
-  ruleVersion: number;
-  trace?: TraceNode;
+  trace?: Trace;
 }
 
 // ─── Resource ─────────────────────────────────────────────────────────────────

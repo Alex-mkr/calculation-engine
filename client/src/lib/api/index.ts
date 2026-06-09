@@ -25,6 +25,8 @@ export type {
   EvaluatePreviewRequest,
   EvaluatePreviewResponse,
   TraceNode,
+  Trace,
+  BranchTrace,
 } from "./definitions";
 
 export type {

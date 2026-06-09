@@ -139,20 +139,22 @@ test.describe("R5 — Rule detail", () => {
     await expect(page.getByTestId("add-variable-btn")).toBeVisible({ timeout: 10_000 });
   });
 
-  test("06 — clicking Logic setup tab shows the placeholder", async ({ page }) => {
+  test("06 — clicking Logic setup tab shows the real logic editor (R7+)", async ({ page }) => {
     await waitForDetailPage(page, createdRuleId);
 
-    await page.getByText("Logic setup").click();
-    await expect(page.getByTestId("tab-logic")).toBeVisible();
-    await expect(page.getByText("Logic setup — coming in R7")).toBeVisible();
+    await page.getByRole("tab", { name: "Logic setup" }).click();
+    await expect(page.getByTestId("tab-logic")).toBeVisible({ timeout: 10_000 });
+    // R7 replaced the placeholder — the real Logic tab heading is visible
+    await expect(page.getByTestId("tab-logic-heading")).toBeVisible({ timeout: 8_000 });
   });
 
-  test("07 — clicking Evaluate tab shows the placeholder", async ({ page }) => {
+  test("07 — clicking Evaluate tab shows the real evaluate panel (R8+)", async ({ page }) => {
     await waitForDetailPage(page, createdRuleId);
 
-    await page.getByText("Evaluate").click();
-    await expect(page.getByTestId("tab-evaluate")).toBeVisible();
-    await expect(page.getByText("Evaluate — coming in R8")).toBeVisible();
+    await page.getByRole("tab", { name: "Evaluate" }).click();
+    await expect(page.getByTestId("tab-evaluate")).toBeVisible({ timeout: 10_000 });
+    // R8 replaced the placeholder — the Inputs card and "No result yet" are visible
+    await expect(page.getByText("No result yet")).toBeVisible({ timeout: 8_000 });
   });
 
   test("08 — clicking the breadcrumb navigates back to /", async ({ page }) => {
