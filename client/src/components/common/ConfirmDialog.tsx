@@ -27,12 +27,17 @@ export function ConfirmDialog({
       width={420}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button
+            variant="secondary"
+            onClick={onClose}
+            data-testid="modal-cancel-btn"
+          >
             Cancel
           </Button>
           <Button
             variant={destructive ? "destructive" : "primary"}
             onClick={onConfirm}
+            data-testid="modal-confirm-btn"
           >
             {confirmLabel}
           </Button>

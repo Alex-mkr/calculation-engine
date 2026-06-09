@@ -27,6 +27,7 @@ import Script from "next/script";
 import React, { useEffect } from "react";
 import ReactDOM from "react-dom";
 import "./globals.css";
+import { AppHeader } from "@/components/common";
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
@@ -53,6 +54,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {/* eslint-enable @next/next/no-css-tags */}
       </head>
       <body suppressHydrationWarning>
+        <AppHeader />
         {children}
         {/* Mekari Pixel DS UMD bundle.
             afterInteractive: loads after hydration — by then the useEffect above

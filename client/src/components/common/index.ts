@@ -1,3 +1,4 @@
+export { AppHeader } from "./AppHeader";
 export { Modal } from "./Modal";
 export { ConfirmDialog } from "./ConfirmDialog";
 export { Overline } from "./Overline";
