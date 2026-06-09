@@ -1337,6 +1337,43 @@ func TestRecordList_FloatFieldTypeMismatch(t *testing.T) {
 	})
 }
 
+// TestSplitAggregateArgs_RespectsStrings covers a bug where a comma inside a
+// string literal in an aggregate's criteria expression was treated as an
+// argument separator, producing a malformed split and a COMPILE_ERROR.
+func TestSplitAggregateArgs_RespectsStrings(t *testing.T) {
+	reg := map[string]domain.VariableDef{
+		"items": {
+			Key:  "items",
+			Type: domain.VarTypeRecordList,
+			Fields: []domain.RecordField{
+				{Key: "amount", Type: domain.VarTypeFloat},
+				{Key: "tag", Type: domain.VarTypeString},
+			},
+			Required: true,
+		},
+	}
+	vars := map[string]any{"items": []any{
+		map[string]any{"amount": 100.0, "tag": "a,b"},
+		map[string]any{"amount": 50.0, "tag": "c"},
+	}}
+
+	t.Run("comma inside string criteria", func(t *testing.T) {
+		got, err := evalSimple(t, `SUMIFS({items}, #.amount, #.tag == "a,b")`, reg, vars)
+		require.NoError(t, err)
+		assertDecEqualDirect(t, dec("100"), got, "SUMIFS where tag == \"a,b\"")
+	})
+
+	t.Run("close-paren inside string criteria", func(t *testing.T) {
+		vars2 := map[string]any{"items": []any{
+			map[string]any{"amount": 7.0, "tag": "x)y"},
+			map[string]any{"amount": 3.0, "tag": "x"},
+		}}
+		got, err := evalSimple(t, `SUMIFS({items}, #.amount, #.tag == "x)y")`, reg, vars2)
+		require.NoError(t, err)
+		assertDecEqualDirect(t, dec("7"), got, "SUMIFS where tag == \"x)y\"")
+	})
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 func strPtr(s string) *string { return &s }

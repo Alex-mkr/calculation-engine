@@ -515,13 +515,32 @@ func replaceInnermostAggregate(
 	fnName = strings.TrimSpace(fnName)
 	argsStart := loc[1] // position after the "("
 
-	// Find the matching closing paren, tracking nesting.
+	// Find the matching closing paren, tracking nesting AND string literals.
+	// A parenthesis inside a string (e.g. `"a,b)"`) must not be counted.
 	depth := 1
+	inString := false
+	var stringQuote byte
 	pos := argsStart
 	for pos < len(src) && depth > 0 {
-		if src[pos] == '(' {
+		ch := src[pos]
+		if inString {
+			if ch == '\\' && pos+1 < len(src) {
+				pos += 2
+				continue
+			}
+			if ch == stringQuote {
+				inString = false
+			}
+			pos++
+			continue
+		}
+		switch ch {
+		case '"', '\'':
+			inString = true
+			stringQuote = ch
+		case '(':
 			depth++
-		} else if src[pos] == ')' {
+		case ')':
 			depth--
 		}
 		pos++
@@ -975,17 +994,42 @@ func extractVarKey(s string) string {
 }
 
 // splitAggregateArgs splits the comma-separated arguments of an aggregate call.
-// Respects parenthesis nesting so nested expressions are not split incorrectly.
+// Respects parenthesis nesting AND string literals so commas inside strings or
+// nested function calls are not treated as argument separators.
+//
+// e.g. SUMIFS({coll}, #.amount, #.tag == "a,b") splits into three arguments
+// even though the third argument contains a comma inside the string "a,b".
 func splitAggregateArgs(argsStr string) ([]string, error) {
 	var args []string
 	depth := 0
+	inString := false
+	var stringQuote byte
 	start := 0
-	for i, ch := range argsStr {
+
+	for i := 0; i < len(argsStr); i++ {
+		ch := argsStr[i]
+		if inString {
+			// Respect backslash escapes so `"a\"b"` doesn't terminate early.
+			if ch == '\\' && i+1 < len(argsStr) {
+				i++ // skip the next char verbatim
+				continue
+			}
+			if ch == stringQuote {
+				inString = false
+			}
+			continue
+		}
 		switch ch {
+		case '"', '\'':
+			inString = true
+			stringQuote = ch
 		case '(':
 			depth++
 		case ')':
 			depth--
+			if depth < 0 {
+				return nil, fmt.Errorf("unbalanced parentheses in aggregate args")
+			}
 		case ',':
 			if depth == 0 {
 				args = append(args, argsStr[start:i])
@@ -993,7 +1037,12 @@ func splitAggregateArgs(argsStr string) ([]string, error) {
 			}
 		}
 	}
-	// Last argument
+	if inString {
+		return nil, fmt.Errorf("unterminated string literal in aggregate args")
+	}
+	if depth != 0 {
+		return nil, fmt.Errorf("unbalanced parentheses in aggregate args")
+	}
 	args = append(args, argsStr[start:])
 	return args, nil
 }
