@@ -914,5 +914,466 @@ func createDefinitionWithMeta(t *testing.T, srv *httptest.Server, key, name, des
 	return id
 }
 
+// ─── R2: PUT /definitions/{id} ────────────────────────────────────────────────
+
+func TestDefinitions_Update(t *testing.T) {
+	defer truncate(t)
+	srv := newServer(t)
+
+	t.Run("happy path: update name description companyId", func(t *testing.T) {
+		id := createDefinitionWithMeta(t, srv, "upd_rule_1", "Original Name", "Original desc", "co-1")
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+id, "", map[string]any{
+			"name":        "Updated Name",
+			"description": "Updated desc",
+			"companyId":   "co-updated",
+		})
+		require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
+		d := decodeJSON(t, resp)
+		assert.Equal(t, "Updated Name", d["name"])
+		assert.Equal(t, "Updated desc", d["description"])
+		assert.Equal(t, "co-updated", d["companyId"])
+		// key is immutable
+		assert.Equal(t, "upd_rule_1", d["key"])
+		assert.Equal(t, id, d["id"])
+	})
+
+	t.Run("partial update: only description changed", func(t *testing.T) {
+		id := createDefinitionWithMeta(t, srv, "upd_rule_2", "Keep Name", "Old desc", "co-keep")
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+id, "", map[string]any{
+			"description": "New desc only",
+		})
+		require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
+		d := decodeJSON(t, resp)
+		assert.Equal(t, "Keep Name", d["name"])
+		assert.Equal(t, "New desc only", d["description"])
+		assert.Equal(t, "co-keep", d["companyId"])
+	})
+
+	t.Run("no fields sent: all values unchanged", func(t *testing.T) {
+		id := createDefinitionWithMeta(t, srv, "upd_rule_3", "Stable Name", "Stable desc", "co-stable")
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+id, "", map[string]any{})
+		require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
+		d := decodeJSON(t, resp)
+		assert.Equal(t, "Stable Name", d["name"])
+		assert.Equal(t, "Stable desc", d["description"])
+		assert.Equal(t, "co-stable", d["companyId"])
+	})
+
+	t.Run("name sent as empty → 422 MISSING_FIELD", func(t *testing.T) {
+		id := createDefinitionWithMeta(t, srv, "upd_rule_4", "Has Name", "", "")
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+id, "", map[string]any{
+			"name": "",
+		})
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+		var env map[string]any
+		require.NoError(t, json.Unmarshal(resp.Body, &env))
+		errBody, _ := env["error"].(map[string]any)
+		errs, _ := errBody["errors"].([]any)
+		assert.True(t, containsAPIErrorCode(errs, "MISSING_FIELD"), "errors: %v", errs)
+	})
+
+	t.Run("name longer than 200 chars → 422 INVALID_VALUE", func(t *testing.T) {
+		id := createDefinitionWithMeta(t, srv, "upd_rule_5", "Short Name", "", "")
+		longName := ""
+		for i := 0; i < 201; i++ {
+			longName += "x"
+		}
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+id, "", map[string]any{
+			"name": longName,
+		})
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+	})
+
+	t.Run("description longer than 2000 chars → 422", func(t *testing.T) {
+		id := createDefinitionWithMeta(t, srv, "upd_rule_6", "Some Name", "", "")
+		longDesc := ""
+		for i := 0; i < 2001; i++ {
+			longDesc += "d"
+		}
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+id, "", map[string]any{
+			"description": longDesc,
+		})
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+	})
+
+	t.Run("companyId with control character → 422", func(t *testing.T) {
+		id := createDefinitionWithMeta(t, srv, "upd_rule_7", "Name", "", "")
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+id, "", map[string]any{
+			"companyId": "bad\x01id",
+		})
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+	})
+
+	t.Run("unknown id → 404", func(t *testing.T) {
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/00000000-0000-0000-0000-000000000099", "", map[string]any{
+			"name": "Ghost",
+		})
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	})
+
+	t.Run("malformed UUID → 404", func(t *testing.T) {
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/not-a-uuid", "", map[string]any{
+			"name": "Ghost",
+		})
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	})
+
+	t.Run("response includes existing draft version info", func(t *testing.T) {
+		id := createDefinitionWithMeta(t, srv, "upd_rule_8", "Draft Owner", "", "")
+		doRequest(t, srv, http.MethodPut, "/definitions/"+id+"/draft", "", map[string]any{
+			"ruleTree": simpleFormulaTree("1"),
+		})
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+id, "", map[string]any{
+			"description": "Updated with draft",
+		})
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		d := decodeJSON(t, resp)
+		assert.NotNil(t, d["draft"], "draft should be populated after update")
+	})
+}
+
+// ─── R2: DELETE /definitions/{id} ─────────────────────────────────────────────
+
+func TestDefinitions_Delete(t *testing.T) {
+	defer truncate(t)
+	srv := newServer(t)
+	intSrv := newIntegrationServer(t)
+
+	t.Run("happy path: 204 then 404 on GET", func(t *testing.T) {
+		id := createDefinition(t, srv, "", "del_rule_1", "Del Rule 1")
+		resp := doRequest(t, srv, http.MethodDelete, "/definitions/"+id, "", nil)
+		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+
+		getResp := doRequest(t, srv, http.MethodGet, "/definitions/"+id, "", nil)
+		assert.Equal(t, http.StatusNotFound, getResp.StatusCode)
+	})
+
+	t.Run("delete cascades variables", func(t *testing.T) {
+		id := createDefinition(t, srv, "", "del_rule_2", "Del Rule 2")
+		createVariableFor(t, srv, id, map[string]any{
+			"key":      "amount",
+			"name":     "Amount",
+			"type":     "float",
+			"required": true,
+		})
+
+		resp := doRequest(t, srv, http.MethodDelete, "/definitions/"+id, "", nil)
+		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+
+		// Variables endpoint on deleted definition should return 404.
+		varResp := doRequest(t, srv, http.MethodGet, "/definitions/"+id+"/variables", "", nil)
+		assert.Equal(t, http.StatusNotFound, varResp.StatusCode)
+	})
+
+	t.Run("delete cascades versions", func(t *testing.T) {
+		id := createDefinition(t, srv, "", "del_rule_3", "Del Rule 3")
+		saveAndPublishDraft(t, srv, "", id, simpleFormulaTree("99"), nil)
+
+		resp := doRequest(t, srv, http.MethodDelete, "/definitions/"+id, "", nil)
+		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+
+		// Integration API should no longer list or serve the rule.
+		listResp := doRequest(t, intSrv, http.MethodGet, "/rules", "", nil)
+		require.Equal(t, http.StatusOK, listResp.StatusCode)
+		list := decodeJSON(t, listResp)
+		rules, _ := list["rules"].([]any)
+		for _, item := range rules {
+			m, _ := item.(map[string]any)
+			assert.NotEqual(t, "del_rule_3", m["key"])
+		}
+	})
+
+	t.Run("delete unknown id → 404", func(t *testing.T) {
+		resp := doRequest(t, srv, http.MethodDelete, "/definitions/00000000-0000-0000-0000-000000000099", "", nil)
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	})
+
+	t.Run("delete malformed UUID → 404", func(t *testing.T) {
+		resp := doRequest(t, srv, http.MethodDelete, "/definitions/not-a-uuid", "", nil)
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	})
+
+	t.Run("delete is idempotent (second delete returns 404)", func(t *testing.T) {
+		id := createDefinition(t, srv, "", "del_rule_4", "Del Rule 4")
+		resp1 := doRequest(t, srv, http.MethodDelete, "/definitions/"+id, "", nil)
+		assert.Equal(t, http.StatusNoContent, resp1.StatusCode)
+		resp2 := doRequest(t, srv, http.MethodDelete, "/definitions/"+id, "", nil)
+		assert.Equal(t, http.StatusNotFound, resp2.StatusCode)
+	})
+}
+
+// ─── R2: POST /definitions/{id}/evaluate-preview ──────────────────────────────
+
+// case1Tree builds the Vehicle Insurance rule tree from BUSINESS_CASE.md Case 1.
+//
+//	IF {coverage_type} == "third_party":
+//	    {region} * 10
+//	ELSE:
+//	    IF ({claims_count} >= 2) OR ({vehicle_age} > 12 AND {addons} IN ("flood")):
+//	        {sum_insured} * 0.025 * ({region} / 100) * 1.25
+//	    ELSE:
+//	        {sum_insured} * 0.025 * ({region} / 100)
+func case1Tree() map[string]any {
+	// Inner conditional for the comprehensive branch.
+	comprehensiveBranch := map[string]any{
+		"kind": "conditional",
+		"conditional": map[string]any{
+			"branches": []map[string]any{
+				{
+					"condition": map[string]any{
+						"kind": "group",
+						"group": map[string]any{
+							"op": "OR",
+							"children": []map[string]any{
+								{
+									"kind": "comparison",
+									"comparison": map[string]any{
+										"left":  map[string]any{"var": "claims_count"},
+										"op":    ">=",
+										"right": map[string]any{"lit": 2},
+									},
+								},
+								{
+									"kind": "group",
+									"group": map[string]any{
+										"op": "AND",
+										"children": []map[string]any{
+											{
+												"kind": "comparison",
+												"comparison": map[string]any{
+													"left":  map[string]any{"var": "vehicle_age"},
+													"op":    ">",
+													"right": map[string]any{"lit": 12},
+												},
+											},
+											{
+												"kind": "comparison",
+												"comparison": map[string]any{
+													"left":  map[string]any{"var": "addons"},
+													"op":    "IN",
+													"right": map[string]any{"lits": []any{"flood"}},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+					"body": simpleFormulaTree("{sum_insured} * 0.025 * ({region} / 100) * 1.25"),
+				},
+			},
+			"else": simpleFormulaTree("{sum_insured} * 0.025 * ({region} / 100)"),
+		},
+	}
+
+	return map[string]any{
+		"kind": "conditional",
+		"conditional": map[string]any{
+			"branches": []map[string]any{
+				{
+					"condition": map[string]any{
+						"kind": "comparison",
+						"comparison": map[string]any{
+							"left":  map[string]any{"var": "coverage_type"},
+							"op":    "==",
+							"right": map[string]any{"lit": "third_party"},
+						},
+					},
+					"body": simpleFormulaTree("{region} * 10"),
+				},
+			},
+			"else": comprehensiveBranch,
+		},
+	}
+}
+
+// setupCase1DefinitionKey creates a definition with all Case 1 variables under
+// the given key, saves the rule tree as a draft, and returns the definition ID.
+// Each test subtest must pass a unique key to avoid DUPLICATE_KEY errors.
+func setupCase1DefinitionKey(t *testing.T, srv *httptest.Server, key string) string {
+	t.Helper()
+
+	id := createDefinitionWithMeta(t, srv, key, "Vehicle Insurance Premium", "BUSINESS_CASE Case 1", "mekari")
+
+	createVariableFor(t, srv, id, map[string]any{
+		"key": "sum_insured", "name": "Sum Insured", "type": "float", "required": true,
+	})
+	createVariableFor(t, srv, id, map[string]any{
+		"key": "vehicle_age", "name": "Vehicle Age", "type": "float", "required": true,
+	})
+	createVariableFor(t, srv, id, map[string]any{
+		"key": "claims_count", "name": "Claims Count", "type": "float", "required": true,
+	})
+	createVariableFor(t, srv, id, map[string]any{
+		"key": "coverage_type", "name": "Coverage Type", "type": "string", "required": true,
+		"isEnum": true,
+		"options": []map[string]any{
+			{"key": "Comprehensive", "value": "comprehensive"},
+			{"key": "Third Party Only", "value": "third_party"},
+		},
+	})
+	createVariableFor(t, srv, id, map[string]any{
+		"key": "region", "name": "Region", "type": "float", "required": true,
+		"isEnum": true,
+		"options": []map[string]any{
+			{"key": "Metro / High Risk", "value": 130},
+			{"key": "Urban", "value": 110},
+			{"key": "Rural / Low Risk", "value": 100},
+		},
+	})
+	createVariableFor(t, srv, id, map[string]any{
+		"key": "addons", "name": "Addons", "type": "array_string", "required": false,
+		"elements": []string{"roadside", "windscreen", "flood"},
+	})
+
+	// Save draft (skip publish — preview uses the draft).
+	saveresp := doRequest(t, srv, http.MethodPut, "/definitions/"+id+"/draft", "", map[string]any{
+		"ruleTree": case1Tree(),
+	})
+	require.Equal(t, http.StatusOK, saveresp.StatusCode, "save draft: %s", saveresp.bodyString())
+	return id
+}
+
+func TestDefinitions_EvaluatePreview(t *testing.T) {
+	defer truncate(t)
+	srv := newServer(t)
+
+	t.Run("BUSINESS_CASE Case 1B: comprehensive metro claims≥2 → 8125.00", func(t *testing.T) {
+		id := setupCase1DefinitionKey(t, srv, "case1_preview_1b")
+
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+id+"/evaluate-preview", "", map[string]any{
+			"variables": map[string]any{
+				"sum_insured":   200000,
+				"coverage_type": "comprehensive",
+				"region":        130,
+				"claims_count":  2,
+				"vehicle_age":   3,
+				"addons":        []any{},
+			},
+		})
+		require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
+		d := decodeJSON(t, resp)
+		assert.Equal(t, "8125.00", d["value"])
+	})
+
+	t.Run("BUSINESS_CASE Case 1A: comprehensive metro no claims → 6500.00", func(t *testing.T) {
+		id := setupCase1DefinitionKey(t, srv, "case1_preview_1a")
+
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+id+"/evaluate-preview", "", map[string]any{
+			"variables": map[string]any{
+				"sum_insured":   200000,
+				"coverage_type": "comprehensive",
+				"region":        130,
+				"claims_count":  0,
+				"vehicle_age":   3,
+				"addons":        []any{},
+			},
+		})
+		require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
+		d := decodeJSON(t, resp)
+		assert.Equal(t, "6500.00", d["value"])
+	})
+
+	t.Run("BUSINESS_CASE Case 1E: third_party rural → 1000.00", func(t *testing.T) {
+		id := setupCase1DefinitionKey(t, srv, "case1_preview_1e")
+
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+id+"/evaluate-preview", "", map[string]any{
+			"variables": map[string]any{
+				"sum_insured":   150000,
+				"coverage_type": "third_party",
+				"region":        100,
+				"claims_count":  0,
+				"vehicle_age":   3,
+				"addons":        []any{},
+			},
+		})
+		require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
+		d := decodeJSON(t, resp)
+		assert.Equal(t, "1000.00", d["value"])
+	})
+
+	t.Run("no draft → 422 NO_DRAFT_VERSION", func(t *testing.T) {
+		id := createDefinition(t, srv, "", "no_draft_preview", "No Draft Preview")
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+id+"/evaluate-preview", "", map[string]any{
+			"variables": map[string]any{},
+		})
+		require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+		var env map[string]any
+		require.NoError(t, json.Unmarshal(resp.Body, &env))
+		errBody, _ := env["error"].(map[string]any)
+		assert.Equal(t, "NO_DRAFT_VERSION", errBody["code"])
+	})
+
+	t.Run("missing required variable propagates engine error", func(t *testing.T) {
+		id := createDefinition(t, srv, "", "preview_missing_var", "Preview Missing Var")
+		createVariableFor(t, srv, id, map[string]any{
+			"key": "amount", "name": "Amount", "type": "float", "required": true,
+		})
+		doRequest(t, srv, http.MethodPut, "/definitions/"+id+"/draft", "", map[string]any{
+			"ruleTree": simpleFormulaTree("{amount} * 2"),
+		})
+
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+id+"/evaluate-preview", "", map[string]any{
+			"variables": map[string]any{}, // amount omitted
+		})
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode, "body: %s", resp.bodyString())
+		var env map[string]any
+		require.NoError(t, json.Unmarshal(resp.Body, &env))
+		errBody, _ := env["error"].(map[string]any)
+		assert.Equal(t, "MISSING_REQUIRED_VAR", errBody["code"])
+	})
+
+	t.Run("with trace=true returns trace object", func(t *testing.T) {
+		id := createDefinition(t, srv, "", "preview_trace", "Preview Trace")
+		createVariableFor(t, srv, id, map[string]any{
+			"key": "x", "name": "X", "type": "float", "required": true,
+		})
+		doRequest(t, srv, http.MethodPut, "/definitions/"+id+"/draft", "", map[string]any{
+			"ruleTree": simpleFormulaTree("{x} + 1"),
+		})
+
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+id+"/evaluate-preview", "", map[string]any{
+			"variables": map[string]any{"x": 4},
+			"trace":     true,
+		})
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		d := decodeJSON(t, resp)
+		assert.Equal(t, "5.00", d["value"])
+		assert.NotNil(t, d["trace"])
+	})
+
+	t.Run("unknown definition id → 404", func(t *testing.T) {
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/00000000-0000-0000-0000-000000000099/evaluate-preview", "", map[string]any{
+			"variables": map[string]any{},
+		})
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	})
+
+	t.Run("evaluate-preview uses draft not published", func(t *testing.T) {
+		// Create a definition, publish version 1 with result 10,
+		// then create a draft with result 99. Preview must return 99,
+		// confirming we are reading the draft.
+		id := createDefinition(t, srv, "", "preview_vs_publish", "Preview vs Publish")
+		createVariableFor(t, srv, id, map[string]any{
+			"key": "x", "name": "X", "type": "float", "required": true,
+		})
+		saveAndPublishDraft(t, srv, "", id, simpleFormulaTree("10"), nil)
+
+		// Create a new draft (version 2) with a different result.
+		doRequest(t, srv, http.MethodPut, "/definitions/"+id+"/draft", "", map[string]any{
+			"ruleTree": simpleFormulaTree("{x} * 100"),
+		})
+
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+id+"/evaluate-preview", "", map[string]any{
+			"variables": map[string]any{"x": 2},
+		})
+		require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
+		d := decodeJSON(t, resp)
+		// Draft formula is {x}*100 = 200, not published value 10.
+		assert.Equal(t, "200.00", d["value"])
+	})
+}
+
 // suppress unused import warning from fmt.
 var _ = fmt.Sprintf

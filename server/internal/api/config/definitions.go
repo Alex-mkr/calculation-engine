@@ -122,9 +122,12 @@ func (h *DefinitionsHandler) Mount(r chi.Router) {
 	r.Post("/definitions", h.create)
 	r.Get("/definitions", h.list)
 	r.Get("/definitions/{id}", h.get)
+	r.Put("/definitions/{id}", h.updateInfo)
+	r.Delete("/definitions/{id}", h.deleteDefinition)
 	r.Put("/definitions/{id}/draft", h.updateDraft)
 	r.Post("/definitions/{id}/validate", h.validateTree)
 	r.Post("/definitions/{id}/publish", h.publish)
+	r.Post("/definitions/{id}/evaluate-preview", h.evaluatePreview)
 
 	// Variables nested under their definition.
 	NewVariablesHandler(h.DB).Mount(r)

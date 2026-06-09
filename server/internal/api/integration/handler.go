@@ -18,7 +18,6 @@ import (
 	"github.com/mekari/calculation-engine/server/internal/db"
 	"github.com/mekari/calculation-engine/server/internal/db/gen"
 	"github.com/mekari/calculation-engine/server/internal/domain"
-	"github.com/mekari/calculation-engine/server/internal/engine"
 )
 
 // ─── Response types ───────────────────────────────────────────────────────────
@@ -71,20 +70,6 @@ type FieldDetail struct {
 type OptionDetail struct {
 	Key   string          `json:"key"`
 	Value json.RawMessage `json:"value"`
-}
-
-// EvaluateRequest is the wire shape for POST /v1/integration/rules/{key}/evaluate.
-type EvaluateRequest struct {
-	CaseType  string         `json:"caseType"`
-	Variables map[string]any `json:"variables"`
-	Trace     bool           `json:"trace"`
-}
-
-// EvaluateResponse is the response for the evaluate endpoint (§14.2/3).
-type EvaluateResponse struct {
-	Value       string        `json:"value"`
-	RuleVersion int32         `json:"ruleVersion"`
-	Trace       *engine.Trace `json:"trace,omitempty"`
 }
 
 // ─── Handler ──────────────────────────────────────────────────────────────────
