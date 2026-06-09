@@ -21,8 +21,9 @@ export function RuleDetail({ initial }: RuleDetailProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<TabId>("info");
   const { rule, status, fieldErrors, save, retry } = useRuleDetail(initial);
-
-  const variableCount = rule.variables?.length || undefined;
+  const [variableCount, setVariableCount] = useState<number | undefined>(
+    rule.variables?.length || undefined,
+  );
 
   const tabs: TabItem[] = [
     { id: "info", label: "Rule info" },
@@ -146,7 +147,12 @@ export function RuleDetail({ initial }: RuleDetailProps) {
               fieldErrors={fieldErrors}
             />
           )}
-          {activeTab === "variables" && <TabVariables rule={rule} />}
+          {activeTab === "variables" && (
+            <TabVariables
+              definitionId={rule.id}
+              onVariablesChanged={(count) => setVariableCount(count || undefined)}
+            />
+          )}
           {activeTab === "logic" && <TabLogic rule={rule} />}
           {activeTab === "evaluate" && <TabEvaluate rule={rule} />}
         </div>

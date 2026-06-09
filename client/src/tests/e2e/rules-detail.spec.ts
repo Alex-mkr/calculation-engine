@@ -130,12 +130,13 @@ test.describe("R5 — Rule detail", () => {
     await expect(page.getByTestId("input-description")).toHaveValue(newDesc);
   });
 
-  test("05 — clicking Variables tab shows the placeholder", async ({ page }) => {
+  test("05 — clicking Variables tab shows the variables list", async ({ page }) => {
     await waitForDetailPage(page, createdRuleId);
 
     await page.getByText("Variables").click();
     await expect(page.getByTestId("tab-variables")).toBeVisible();
-    await expect(page.getByText("Variables — coming in R6")).toBeVisible();
+    // R6: shows the real Variables tab (list + Add variable button)
+    await expect(page.getByTestId("add-variable-btn")).toBeVisible({ timeout: 10_000 });
   });
 
   test("06 — clicking Logic setup tab shows the placeholder", async ({ page }) => {

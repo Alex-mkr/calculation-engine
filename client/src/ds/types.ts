@@ -5,7 +5,7 @@ import type { ReactNode, MouseEventHandler, ChangeEventHandler } from "react";
 
 // ─── Button ───────────────────────────────────────────────────────────────────
 
-export type ButtonVariant = "primary" | "secondary" | "destructive" | "ghost";
+export type ButtonVariant = "primary" | "secondary" | "tertiary" | "destructive" | "ghost";
 export type ButtonSize = "sm" | "md" | "lg";
 
 export interface ButtonProps {
@@ -17,6 +17,8 @@ export interface ButtonProps {
   disabled?: boolean;
   type?: "button" | "submit" | "reset";
   children?: ReactNode;
+  "data-testid"?: string;
+  style?: React.CSSProperties;
 }
 
 // ─── Input ────────────────────────────────────────────────────────────────────
@@ -27,6 +29,7 @@ export interface InputProps {
   value?: string;
   onChange?: ChangeEventHandler<HTMLInputElement>;
   onBlur?: React.FocusEventHandler<HTMLInputElement>;
+  onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
   prefix?: ReactNode;
   suffix?: ReactNode;
   required?: boolean;
@@ -108,6 +111,8 @@ export interface BadgeProps {
 export interface TagProps {
   variant?: string;
   children?: ReactNode;
+  onRemove?: () => void;
+  "data-testid"?: string;
 }
 
 // ─── Icon ─────────────────────────────────────────────────────────────────────
@@ -126,6 +131,7 @@ export interface IconButtonProps {
   onClick?: MouseEventHandler<HTMLButtonElement>;
   disabled?: boolean;
   children?: ReactNode;
+  "data-testid"?: string;
 }
 
 // ─── Banner ───────────────────────────────────────────────────────────────────

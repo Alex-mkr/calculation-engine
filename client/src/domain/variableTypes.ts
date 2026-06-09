@@ -19,28 +19,42 @@ export interface VarTypeMeta {
   description: string;
 }
 
+// Shorts mirror mockup/data.jsx VAR_TYPES so the TypeBadge text matches the
+// design exactly. Labels are the prose form shown in the type-picker dropdown.
 export const VAR_TYPE_META: Record<VarType, VarTypeMeta> = {
-  string: { short: "Str", label: "String", description: "Free text value" },
-  float: { short: "Num", label: "Number", description: "Decimal number" },
+  string: {
+    short: "string",
+    label: "String",
+    description: "Free-text value, compared in conditions.",
+  },
+  float: {
+    short: "float",
+    label: "Float",
+    description: "Decimal number, used directly in arithmetic.",
+  },
   array_string: {
-    short: "Arr",
-    label: "Array (string)",
-    description: "List of string values",
+    short: "array_string",
+    label: "Array of strings",
+    description:
+      "A list of selectable string values. Use IN / IS in conditions.",
   },
   enum_string: {
-    short: "Enum",
+    short: "enum · string",
     label: "Enum (string)",
-    description: "Closed set of string options",
+    description:
+      "Pick-one; the value is a string, compared in conditions.",
   },
   enum_float: {
-    short: "Enum",
-    label: "Enum (number)",
-    description: "Closed set of numeric options",
+    short: "enum · float",
+    label: "Enum (float)",
+    description:
+      "Pick-one; the value is a number, consumed directly in formulas.",
   },
   record_list: {
-    short: "Rec",
+    short: "record_list",
     label: "Record list",
-    description: "List of typed key-value records",
+    description:
+      "A collection of records. Aggregate with SUM / SUMIFS / etc.",
   },
 };
 

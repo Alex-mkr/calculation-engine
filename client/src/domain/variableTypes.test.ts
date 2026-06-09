@@ -43,13 +43,15 @@ describe("VAR_TYPE_META", () => {
 
 describe("typeMeta", () => {
   it("returns the correct metadata for each known type", () => {
+    // Shorts mirror mockup/data.jsx VAR_TYPES — the badge text shown in the
+    // Variables tab must match the design verbatim.
     const cases: Array<[VarType, string]> = [
-      ["string", "Str"],
-      ["float", "Num"],
-      ["array_string", "Arr"],
-      ["enum_string", "Enum"],
-      ["enum_float", "Enum"],
-      ["record_list", "Rec"],
+      ["string", "string"],
+      ["float", "float"],
+      ["array_string", "array_string"],
+      ["enum_string", "enum · string"],
+      ["enum_float", "enum · float"],
+      ["record_list", "record_list"],
     ];
     for (const [type, expectedShort] of cases) {
       expect(typeMeta(type).short).toBe(expectedShort);
