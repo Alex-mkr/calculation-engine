@@ -11,7 +11,18 @@ import type { UINode } from "./uiTypes";
 import type { RuleNode } from "@/lib/api/types";
 import type { DefinitionVariable } from "@/lib/api/definitions";
 
-export type LogicStatus = "idle" | "saving" | "saved" | "error";
+export type LogicStatus =
+  | "idle"
+  | "saving"
+  | "saved"
+  | "error"
+  | "publishing"
+  | "published";
+
+export interface PublishedSummary {
+  version: number;
+  createdAt: string;
+}
 
 export interface UseLogicReturn {
   tree: UINode;
@@ -22,6 +33,10 @@ export interface UseLogicReturn {
   errorByNodeId: Map<string, string[]>;
   /** Errors keyed by backend path string, for the fallback banner display. */
   rawErrors: Array<{ path: string; message: string }>;
+  /** Most recently published version, if any. */
+  published: PublishedSummary | null;
+  /** True while a draft exists that hasn't been promoted to a version yet. */
+  hasDraft: boolean;
   setTree: (next: UINode) => void;
   save: () => Promise<void>;
   validate: () => Promise<void>;
@@ -32,12 +47,16 @@ interface UseLogicOptions {
   definitionId: string;
   initialRuleTree: RuleNode | null | undefined;
   variables: DefinitionVariable[];
+  initialPublished?: PublishedSummary | null;
+  initialHasDraft?: boolean;
 }
 
 export function useLogic({
   definitionId,
   initialRuleTree,
   variables,
+  initialPublished = null,
+  initialHasDraft = false,
 }: UseLogicOptions): UseLogicReturn {
   const [tree, setTreeState] = useState<UINode>(() =>
     initialRuleTree ? backendToUI(initialRuleTree) : newLeaf(""),
@@ -48,6 +67,8 @@ export function useLogic({
     new Map(),
   );
   const [rawErrors, setRawErrors] = useState<Array<{ path: string; message: string }>>([]);
+  const [published, setPublished] = useState<PublishedSummary | null>(initialPublished);
+  const [hasDraft, setHasDraft] = useState<boolean>(initialHasDraft);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -129,10 +150,9 @@ export function useLogic({
 
     setStatus("saved");
     setDirty(false);
-    // Update the cached "server truth" to the just-saved tree so a parent
-    // re-render with the original initialRuleTree doesn't trigger a re-sync.
-    // The page doesn't refetch the rule on save, so leave initialTreeRef as-is
-    // and rely on `dirty=false` to allow the next genuine re-sync.
+    // After a successful save the open draft contains the just-saved tree.
+    // Surface that to the UI so the Publish button enables.
+    setHasDraft(true);
   }, [definitionId, tree, applyErrors]);
 
   const validate = useCallback(async () => {
@@ -163,15 +183,41 @@ export function useLogic({
 
   const publish = useCallback(async () => {
     if (!mountedRef.current) return;
-    setStatus("saving");
+    setStatus("publishing");
+    setErrorByNodeId(new Map());
+    setRawErrors([]);
+
     const result = await api.definitions.publish(definitionId);
     if (!mountedRef.current) return;
+
     if (result.error) {
       setStatus("error");
-    } else {
-      setStatus("saved");
+      const errs = result.error.errors ?? [];
+      if (errs.length === 0 && result.error.message) {
+        setRawErrors([{ path: "", message: result.error.message }]);
+      } else {
+        applyErrors(errs, tree);
+      }
+      return;
     }
-  }, [definitionId]);
+
+    // The publish response is the now-immutable version row.
+    // backend serialises it as VersionResponse { version, createdAt, status }.
+    const data = result.data as unknown as {
+      version?: number;
+      createdAt?: string;
+    };
+    if (typeof data.version === "number") {
+      setPublished({
+        version: data.version,
+        createdAt: data.createdAt ?? "",
+      });
+    }
+    // Publishing transitions the row from draft → published, so there's no
+    // open draft anymore. The user must Save again to create the next draft.
+    setHasDraft(false);
+    setStatus("published");
+  }, [definitionId, tree, applyErrors]);
 
   // Silence unused-variable lint on the variables parameter — kept on the
   // signature because callers pass it for future use (per-variable error
@@ -184,6 +230,8 @@ export function useLogic({
     dirty,
     errorByNodeId,
     rawErrors,
+    published,
+    hasDraft,
     setTree,
     save,
     validate,

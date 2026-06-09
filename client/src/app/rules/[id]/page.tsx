@@ -61,6 +61,13 @@ export default function RuleDetailPage({ params }: RuleDetailPageProps) {
         variables: d.variables ?? [],
         status: d.status,
         ruleTree,
+        hasDraft: Boolean(d.draft?.ruleTree),
+        publishedVersion: latestPublished
+          ? {
+              version: latestPublished.version,
+              createdAt: latestPublished.createdAt,
+            }
+          : null,
       });
       setLoadState("ready");
     })();

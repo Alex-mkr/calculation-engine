@@ -185,4 +185,23 @@ export const definitions = {
       { method: "POST", body: req },
     );
   },
+
+  // Integration API — the public surface other systems hit. Sharing the
+  // typed client lets the docs modal pre-fill the rule-key picker with the
+  // user's actual published keys.
+  listIntegration(): Promise<Result<IntegrationListResponse>> {
+    return apiFetch<IntegrationListResponse>("/v1/integration/rules");
+  },
 };
+
+export interface IntegrationRuleSummary {
+  key: string;
+  name: string;
+  version: number;
+  description: string;
+  companyId: string;
+}
+
+export interface IntegrationListResponse {
+  rules: IntegrationRuleSummary[];
+}

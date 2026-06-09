@@ -16,7 +16,12 @@ export type RuleDetailData = Pick<
   | "variables"
   | "status"
   | "ruleTree"
->;
+> & {
+  /** True when an unpublished draft version exists on the server. */
+  hasDraft?: boolean;
+  /** Latest published version, if any. */
+  publishedVersion?: { version: number; createdAt: string } | null;
+};
 
 /** Patch shape accepted by useRuleDetail.save(). */
 export type RuleDetailPatch = Partial<

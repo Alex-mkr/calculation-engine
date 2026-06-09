@@ -30,15 +30,26 @@ test.describe("Integration API docs", () => {
       page.locator(".pxl-h2", { hasText: "Integration API" }),
     ).toBeVisible();
 
-    // All three endpoint paths render somewhere in the modal.
+    // All three endpoint paths render somewhere in the modal — the second and
+    // third interpolate the selected/placeholder rule key, so we match a base
+    // path plus an evaluate suffix.
     const body = await page.textContent("body");
     expect(body).toContain("/v1/integration/rules");
-    expect(body).toContain("/v1/integration/rules/{key}");
-    expect(body).toContain("/v1/integration/rules/{key}/evaluate");
+    expect(body).toMatch(/\/v1\/integration\/rules\/[A-Za-z0-9_]+/);
+    expect(body).toMatch(/\/v1\/integration\/rules\/[A-Za-z0-9_]+\/evaluate/);
 
-    // Every snippet has a Copy button.
+    // Every snippet has a Copy button (7+ across all three endpoints).
     const copyButtons = page.getByTestId("copy-snippet");
     expect(await copyButtons.count()).toBeGreaterThanOrEqual(7);
+
+    // Monaco editor instances render (the wrapper applies our testId).
+    const monacoBlocks = page.getByTestId("monaco-snippet");
+    const monacoCount = await monacoBlocks.count();
+    expect(monacoCount).toBeGreaterThanOrEqual(7);
+
+    // Give Monaco's CDN bundle a beat to paint before screenshotting so the
+    // syntax-highlighted text shows up in the captured image.
+    await page.waitForTimeout(1500);
 
     await page.screenshot({
       path: path.join("src/tests/e2e/screenshots", "integration-api-modal.png"),

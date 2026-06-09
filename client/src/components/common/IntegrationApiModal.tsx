@@ -7,38 +7,54 @@
 //   GET  /v1/integration/rules/{key}                 get rule detail
 //   POST /v1/integration/rules/{key}/evaluate        evaluate a rule
 //
-// Each endpoint shows a runnable cURL sample plus a one-shot copy button. We
-// also include a JavaScript/fetch snippet for evaluate so consumers can paste
-// it straight into their SDK code.
+// Each endpoint renders runnable cURL / JSON / JS snippets inside a Monaco
+// editor for syntax highlighting + a one-shot copy button. The Monaco bundle
+// loads lazily from a CDN — see `MonacoCode.tsx` — so the page weight stays
+// the same when this modal isn't open.
 
 import { useState, useMemo } from "react";
-import { Button, Icon, Banner } from "@/ds";
+import { Button, Icon, Banner, Select } from "@/ds";
 import { Modal } from "./Modal";
+import { MonacoCode, type MonacoLanguage } from "./MonacoCode";
+import { api } from "@/lib/api";
+import { useEffect } from "react";
 
 interface IntegrationApiModalProps {
   onClose: () => void;
 }
 
 export function IntegrationApiModal({ onClose }: IntegrationApiModalProps) {
-  // Pull the base URL from the env at build time; fall back to the current
-  // origin so the snippet always copies a URL the user can actually hit. If
-  // the consumer runs behind a different ingress they edit the host inline.
+  // Base URL: use the env override at build time, fall back to the current
+  // origin so cURL samples copy something the user can actually run.
   const baseUrl = useMemo(() => {
     const envBase = process.env.NEXT_PUBLIC_INTEGRATION_BASE;
     if (envBase) return envBase.replace(/\/+$/, "");
     if (typeof window !== "undefined") {
-      // Dev: client is on :3000, server is on :8080 (via the next.config rewrite
-      // we proxy /v1/* → server). Show the proxied URL — it's what works locally.
       return window.location.origin;
     }
     return "https://your-host";
   }, []);
 
+  // Pull the list of published rule keys so the user can pick a real one
+  // instead of editing RULE_KEY by hand. Empty list when nothing is published —
+  // the snippets keep the RULE_KEY placeholder in that case.
+  const [ruleKeys, setRuleKeys] = useState<string[]>([]);
+  const [selectedKey, setSelectedKey] = useState<string>("RULE_KEY");
+  useEffect(() => {
+    void (async () => {
+      const result = await api.definitions.listIntegration();
+      if (!result.error) {
+        const keys = result.data.rules.map((r) => r.key);
+        setRuleKeys(keys);
+        if (keys[0]) setSelectedKey(keys[0]);
+      }
+    })();
+  }, []);
+
+  const key = selectedKey || "RULE_KEY";
   const listCurl = `curl -sS '${baseUrl}/v1/integration/rules'`;
-
-  const detailCurl = `curl -sS '${baseUrl}/v1/integration/rules/RULE_KEY'`;
-
-  const evaluateCurl = `curl -sS -X POST '${baseUrl}/v1/integration/rules/RULE_KEY/evaluate' \\
+  const detailCurl = `curl -sS '${baseUrl}/v1/integration/rules/${key}'`;
+  const evaluateCurl = `curl -sS -X POST '${baseUrl}/v1/integration/rules/${key}/evaluate' \\
   -H 'Content-Type: application/json' \\
   -d '{
     "variables": {
@@ -53,7 +69,7 @@ export function IntegrationApiModal({ onClose }: IntegrationApiModalProps) {
   }'`;
 
   const evaluateFetch = `const resp = await fetch(
-  '${baseUrl}/v1/integration/rules/RULE_KEY/evaluate',
+  '${baseUrl}/v1/integration/rules/${key}/evaluate',
   {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -73,10 +89,20 @@ const result = await resp.json();
 
   const listResponseSample = `{
   "rules": [
-    { "key": "vehicle_premium",  "name": "Vehicle Insurance Premium",  "version": 3,
-      "description": "Annual motor premium",  "companyId": "CMP-1001" },
-    { "key": "expense_reimburse","name": "Expense Reimbursement",      "version": 1,
-      "description": "Approved expenses with a cap", "companyId": "CMP-1001" }
+    {
+      "key": "vehicle_premium",
+      "name": "Vehicle Insurance Premium",
+      "version": 3,
+      "description": "Annual motor premium",
+      "companyId": "CMP-1001"
+    },
+    {
+      "key": "expense_reimburse",
+      "name": "Expense Reimbursement",
+      "version": 1,
+      "description": "Approved expenses with a cap",
+      "companyId": "CMP-1001"
+    }
   ]
 }`;
 
@@ -86,25 +112,32 @@ const result = await resp.json();
   "description": "Annual motor premium",
   "companyId": "CMP-1001",
   "version": 3,
-  "ruleTree": { "kind": "conditional", "conditional": { ... } },
+  "ruleTree": {
+    "kind": "conditional",
+    "conditional": { "branches": [], "else": {} }
+  },
   "variables": [
     { "key": "sum_insured", "name": "Sum Insured", "type": "float",
       "required": true, "isEnum": false },
     { "key": "coverage_type", "name": "Coverage Type", "type": "string",
       "required": true, "isEnum": true,
       "options": [
-        { "key": "Comprehensive",     "value": "comprehensive" },
-        { "key": "Third Party Only",  "value": "third_party" }
-      ] },
+        { "key": "Comprehensive",    "value": "comprehensive" },
+        { "key": "Third Party Only", "value": "third_party"   }
+      ]
+    },
     { "key": "region", "name": "Region", "type": "float",
       "required": true, "isEnum": true,
       "options": [
         { "key": "Metro / High Risk", "value": 130 },
         { "key": "Urban",             "value": 110 },
-        { "key": "Rural / Low Risk",  "value": 100 } ] },
+        { "key": "Rural / Low Risk",  "value": 100 }
+      ]
+    },
     { "key": "addons", "name": "Addons", "type": "array_string",
       "required": false, "isEnum": false,
-      "elements": ["flood", "roadside", "windscreen"] }
+      "elements": ["flood", "roadside", "windscreen"]
+    }
   ]
 }`;
 
@@ -124,9 +157,9 @@ const result = await resp.json();
   return (
     <Modal
       title="Integration API"
-      subtitle="Three endpoints for consuming systems. Replace RULE_KEY with the key shown in the Rules list."
+      subtitle="Three endpoints for consuming systems. Pick a rule key below to fill the snippets."
       onClose={onClose}
-      width={760}
+      width={820}
       footer={
         <Button variant="primary" onClick={onClose} data-testid="api-modal-close">
           Close
@@ -143,9 +176,44 @@ const result = await resp.json();
       >
         <Banner variant="info" title="Authoritative reference">
           See <code>SPEC.md §14.2</code> for the full contract. All requests are
-          JSON over HTTPS; <code>value</code> is returned as a decimal string
-          so JS clients don&apos;t lose precision.
+          JSON over HTTPS; <code>value</code> is returned as a decimal string so
+          JS clients don&apos;t lose precision.
         </Banner>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            padding: "8px 12px",
+            background: "var(--pxl-surface-subtle)",
+            borderRadius: "var(--pxl-radius-md)",
+          }}
+        >
+          <span
+            className="pxl-label-sm-semibold"
+            style={{ color: "var(--pxl-text-secondary)", flexShrink: 0 }}
+          >
+            Rule key
+          </span>
+          <div style={{ flex: 1, maxWidth: 320 }}>
+            {ruleKeys.length === 0 ? (
+              <span
+                className="pxl-label-sm"
+                style={{ color: "var(--pxl-text-placeholder)" }}
+              >
+                No published rules yet — snippets use the <code>RULE_KEY</code> placeholder.
+              </span>
+            ) : (
+              <Select
+                value={selectedKey}
+                onChange={(val: string) => setSelectedKey(val)}
+                options={ruleKeys.map((k) => ({ value: k, label: k }))}
+                data-testid="rule-key-select"
+              />
+            )}
+          </div>
+        </div>
 
         <EndpointSection
           method="GET"
@@ -158,7 +226,7 @@ const result = await resp.json();
 
         <EndpointSection
           method="GET"
-          path="/v1/integration/rules/{key}"
+          path={`/v1/integration/rules/${key}`}
           summary="Get a rule's detail"
           description="The full schema for one rule: the rule tree plus every variable the caller must supply, with enum options and array_string elements for typed input rendering."
           requestSnippet={detailCurl}
@@ -167,13 +235,14 @@ const result = await resp.json();
 
         <EndpointSection
           method="POST"
-          path="/v1/integration/rules/{key}/evaluate"
+          path={`/v1/integration/rules/${key}/evaluate`}
           summary="Evaluate the rule"
           description="Runs the latest published version against the supplied variables. Pass trace:true to get the per-branch decision log."
           requestSnippet={evaluateCurl}
           responseSnippet={evaluateResponseSample}
           extraSnippet={{
             label: "JavaScript (fetch)",
+            language: "javascript",
             code: evaluateFetch,
           }}
         />
@@ -182,7 +251,7 @@ const result = await resp.json();
   );
 }
 
-// ─── Section ──────────────────────────────────────────────────────────────────
+// ─── EndpointSection ──────────────────────────────────────────────────────────
 
 interface EndpointSectionProps {
   method: "GET" | "POST";
@@ -191,7 +260,7 @@ interface EndpointSectionProps {
   description: string;
   requestSnippet: string;
   responseSnippet: string;
-  extraSnippet?: { label: string; code: string };
+  extraSnippet?: { label: string; language: MonacoLanguage; code: string };
 }
 
 function EndpointSection({
@@ -203,9 +272,10 @@ function EndpointSection({
   responseSnippet,
   extraSnippet,
 }: EndpointSectionProps) {
-  const methodPalette = method === "GET"
-    ? { bg: "var(--color-background-success)", fg: "var(--pxl-text-success)" }
-    : { bg: "var(--color-background-brand)", fg: "var(--pxl-text-brand)" };
+  const methodPalette =
+    method === "GET"
+      ? { bg: "var(--color-background-success)", fg: "var(--pxl-text-success)" }
+      : { bg: "var(--color-background-brand)", fg: "var(--pxl-text-brand)" };
 
   return (
     <section
@@ -263,23 +333,32 @@ function EndpointSection({
         {description}
       </span>
 
-      <CodeBlock label="Request (cURL)" code={requestSnippet} />
+      <CodeBlock label="Request (cURL)" language="shell" code={requestSnippet} />
       {extraSnippet && (
-        <CodeBlock label={extraSnippet.label} code={extraSnippet.code} />
+        <CodeBlock
+          label={extraSnippet.label}
+          language={extraSnippet.language}
+          code={extraSnippet.code}
+        />
       )}
-      <CodeBlock label="Response (200)" code={responseSnippet} />
+      <CodeBlock
+        label="Response (200)"
+        language="json"
+        code={responseSnippet}
+      />
     </section>
   );
 }
 
-// ─── CodeBlock with copy ──────────────────────────────────────────────────────
+// ─── CodeBlock — Monaco viewer + Copy ─────────────────────────────────────────
 
 interface CodeBlockProps {
   label: string;
+  language: MonacoLanguage;
   code: string;
 }
 
-function CodeBlock({ label, code }: CodeBlockProps) {
+function CodeBlock({ label, language, code }: CodeBlockProps) {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
@@ -288,8 +367,7 @@ function CodeBlock({ label, code }: CodeBlockProps) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      // Clipboard API unavailable (e.g. insecure context) — fall back to a
-      // textarea + execCommand. This is rare in modern dev but documented.
+      // Insecure context fallback.
       const ta = document.createElement("textarea");
       ta.value = code;
       ta.style.position = "fixed";
@@ -347,25 +425,7 @@ function CodeBlock({ label, code }: CodeBlockProps) {
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
-      <pre
-        style={{
-          margin: 0,
-          padding: 12,
-          borderRadius: "var(--pxl-radius-md)",
-          background: "var(--pxl-surface-subtle)",
-          borderStyle: "solid",
-          borderWidth: 1,
-          borderColor: "var(--pxl-border-subtle)",
-          fontFamily: "ui-monospace, SFMono-Regular, monospace",
-          fontSize: 12.5,
-          lineHeight: "18px",
-          color: "var(--pxl-text-default)",
-          overflowX: "auto",
-          maxHeight: 280,
-        }}
-      >
-        <code>{code}</code>
-      </pre>
+      <MonacoCode value={code} language={language} testId="monaco-snippet" />
     </div>
   );
 }
