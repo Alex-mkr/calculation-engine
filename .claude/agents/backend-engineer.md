@@ -87,6 +87,14 @@ server/
 └── test/                              ← dockertest harness + helpers
 ```
 
+### Modularity is mandatory
+
+Keep each `.go` file to one cohesive responsibility. When a file grows too long or starts mixing concerns, split it into a package folder of focused files with a single entry file named `index.go`:
+
+- `index.go` holds the package-level wiring and the exported surface (constructors, the public types/funcs callers depend on); sibling files hold the implementation, grouped by concern.
+- Callers import the package (the folder), never reach into sibling files for unexported internals.
+- An overlong, multi-concern file is a review blocker — fix it in the same change, not a follow-up.
+
 ## Workflow for every change
 
 1. **Find the FR.** Map the change to one or more requirements in `README.md` §4. If you can't, you might be building something out of scope — pause and ask the engineering-manager agent.

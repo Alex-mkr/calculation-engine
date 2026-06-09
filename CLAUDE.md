@@ -168,6 +168,10 @@ If you cannot test a change (e.g. external dependency, infra), say so explicitly
 - **Decimal precision is sacred.** No `float64` in any arithmetic touching a user-facing value. Use `shopspring/decimal` end-to-end.
 - **Expression sandbox stays sealed.** Don't add custom expr-lang functions with side effects (no filesystem, no network, no time-dependent calls). Termination must remain guaranteed.
 - **Cycle detection runs on every publish.** If you touch `formulaRef` resolution, prove cycle detection still works with a test.
+- **Code must stay modular (backend + frontend, mandatory).** A single source file should hold one cohesive responsibility. When a file grows too long or accumulates more than one concern, split it into a folder of smaller files, each focused on one piece, with a single entry-point file that re-exports/wires the rest:
+  - **Go (`server/`):** make the unit a package folder; the entry file is `index.go` (package-level wiring and the exported surface), with siblings holding the implementation. Keep the package's public API on the entry file.
+  - **Next.js/React (`client/`):** make the unit a folder; the entry file is `index.ts`/`index.tsx` that re-exports the public pieces, with implementation split into sibling files (component, hooks, types, helpers).
+  - Imports should target the folder (the entry file), not the internal siblings. This rule is enforced in review — an overlong, multi-concern file is a blocker, not a follow-up.
 
 ### Before reporting "done"
 - `make test` is green locally.

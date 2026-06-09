@@ -95,6 +95,14 @@ client/
 └── playwright.config.ts
 ```
 
+### Modularity is mandatory
+
+Keep each file to one cohesive responsibility. When a component or module grows too long or starts mixing concerns, split it into a folder of focused files with a single entry file named `index.ts`/`index.tsx`:
+
+- `index.tsx` re-exports the public pieces (the component and its public types); siblings hold the implementation — sub-components, hooks, types, helpers — one concern per file.
+- Import from the folder (the entry file), never reach into sibling files for internals.
+- An overlong, multi-concern file is a review blocker — fix it in the same change, not a follow-up.
+
 ## Workflow for every change
 
 1. **Re-read the relevant Next.js docs locally** (`client/node_modules/next/dist/docs/`). Do not rely on memorized patterns from older Next versions — they may be wrong.
