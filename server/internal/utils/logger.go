@@ -1,5 +1,5 @@
-// Package observability provides logging, request IDs, and (later) metrics.
-package observability
+// Package utils provides logging, request IDs, and (later) metrics.
+package utils
 
 import (
 	"log/slog"

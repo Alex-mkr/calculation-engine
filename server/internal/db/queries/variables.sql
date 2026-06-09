@@ -1,30 +1,27 @@
 -- Queries for the variable + variable_option aggregate.
 --
--- Tenancy: every SELECT/UPDATE/DELETE filters by company_id. The handler always
--- supplies company_id from the X-Company-Id header (never from a request body).
--- A row owned by another company is invisible — cross-tenant reads return zero
--- rows (the handler translates that into a 404 to avoid an existence leak).
---
+-- Variables are scoped to a definition (definition_id FK).
+-- No company_id filter — tenancy has been removed.
 -- variable_option rows cascade on variable delete via the migration's FK.
 
 -- name: CreateVariable :one
-INSERT INTO variable (company_id, key, name, value_type, required, default_value, is_enum)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, company_id, key, name, value_type, required, default_value, is_enum, created_at;
+INSERT INTO variable (definition_id, key, name, value_type, required, default_value, is_enum, description, element_values)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, definition_id, key, name, value_type, required, default_value, is_enum, description, element_values, created_at;
 
 -- name: InsertVariableOption :exec
 INSERT INTO variable_option (variable_id, option_key, option_value, sort_order)
 VALUES ($1, $2, $3, $4);
 
 -- name: GetVariableByID :one
-SELECT id, company_id, key, name, value_type, required, default_value, is_enum, created_at
+SELECT id, definition_id, key, name, value_type, required, default_value, is_enum, description, element_values, created_at
 FROM variable
-WHERE id = $1 AND company_id = $2;
+WHERE id = $1 AND definition_id = $2;
 
--- name: ListVariablesByCompany :many
-SELECT id, company_id, key, name, value_type, required, default_value, is_enum, created_at
+-- name: ListVariablesByDefinition :many
+SELECT id, definition_id, key, name, value_type, required, default_value, is_enum, description, element_values, created_at
 FROM variable
-WHERE company_id = $1
+WHERE definition_id = $1
 ORDER BY created_at ASC, id ASC;
 
 -- name: ListOptionsForVariable :many
@@ -42,25 +39,22 @@ ORDER BY variable_id, sort_order ASC, option_key ASC;
 
 -- name: UpdateVariable :one
 -- Update mutable fields. key and value_type are immutable and are NOT in this
--- statement on purpose. company_id is in the WHERE for tenancy.
+-- statement on purpose.
 UPDATE variable
 SET name = $3,
     required = $4,
     default_value = $5,
-    is_enum = $6
-WHERE id = $1 AND company_id = $2
-RETURNING id, company_id, key, name, value_type, required, default_value, is_enum, created_at;
+    is_enum = $6,
+    description = $7,
+    element_values = $8
+WHERE id = $1 AND definition_id = $2
+RETURNING id, definition_id, key, name, value_type, required, default_value, is_enum, description, element_values, created_at;
 
 -- name: DeleteVariableOptions :exec
 DELETE FROM variable_option WHERE variable_id = $1;
 
 -- name: DeleteVariable :execrows
-DELETE FROM variable WHERE id = $1 AND company_id = $2;
-
--- name: CountDefinitionsUsingVariable :one
--- Used to enforce the "in use" rule on DELETE: refuse if any definition_variable
--- row pins this variable.
-SELECT COUNT(*) FROM definition_variable WHERE variable_id = $1;
+DELETE FROM variable WHERE id = $1 AND definition_id = $2;
 
 -- ── variable_record_field ────────────────────────────────────────────────────
 
@@ -83,3 +77,13 @@ SELECT variable_id, field_key, field_type, sort_order
 FROM variable_record_field
 WHERE variable_id = ANY(@variable_ids::uuid[])
 ORDER BY variable_id, sort_order ASC, field_key ASC;
+
+-- name: ListVariablesByDefinitionWithOptions :many
+-- Returns the full variable + options for every variable belonging to a definition.
+SELECT v.id, v.definition_id, v.key, v.name, v.value_type, v.required, v.default_value,
+       v.is_enum, v.description, v.element_values, v.created_at,
+       vo.option_key, vo.option_value, vo.sort_order AS opt_sort
+FROM variable v
+LEFT JOIN variable_option vo ON vo.variable_id = v.id
+WHERE v.definition_id = $1
+ORDER BY v.key, vo.sort_order;

@@ -4,13 +4,10 @@ package config
 //
 // Endpoints (§14.1 case-types surface):
 //   POST   /v1/case-types            create case type
-//   GET    /v1/case-types            list all for company
+//   GET    /v1/case-types            list all
 //   GET    /v1/case-types/{id}       get single with values
 //   PUT    /v1/case-types/{id}       update name + replace values wholesale
 //   DELETE /v1/case-types/{id}       delete
-//
-// Tenancy: every path reads companyID from context (never from body).
-// Cross-company access returns 404 to prevent existence leaks.
 
 import (
 	"context"
@@ -26,7 +23,6 @@ import (
 	"github.com/mekari/calculation-engine/server/internal/api"
 	"github.com/mekari/calculation-engine/server/internal/db"
 	"github.com/mekari/calculation-engine/server/internal/db/gen"
-	"github.com/mekari/calculation-engine/server/internal/tenancy"
 	"github.com/mekari/calculation-engine/server/internal/validator"
 )
 
@@ -50,9 +46,6 @@ type CaseTypeValueResponse struct {
 }
 
 // CaseTypeResponse is the full case type response shape.
-// The wire shape the frontend expects:
-//
-//	{ id, key, name, createdAt, values: [{varKey, valueType, value}] }
 type CaseTypeResponse struct {
 	ID        string                  `json:"id"`
 	Key       string                  `json:"key"`
@@ -68,7 +61,7 @@ type CaseTypeListResponse struct {
 
 // ─── Mount ───────────────────────────────────────────────────────────────────
 
-// Mount registers the /case-types routes on the router (already has tenancy middleware).
+// Mount registers the /case-types routes on the router.
 func (h *CaseTypesHandler) Mount(r chi.Router) {
 	r.Post("/case-types", h.create)
 	r.Get("/case-types", h.list)
@@ -80,12 +73,6 @@ func (h *CaseTypesHandler) Mount(r chi.Router) {
 // ─── Handlers ────────────────────────────────────────────────────────────────
 
 func (h *CaseTypesHandler) create(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
 	req, ok := decodeCaseTypeCreate(r.Body)
 	if !ok {
 		api.WriteBadJSON(w, "request body is not valid JSON")
@@ -106,9 +93,8 @@ func (h *CaseTypesHandler) create(w http.ResponseWriter, r *http.Request) {
 
 	qtx := h.DB.Q.WithTx(tx)
 	ct, err := qtx.CreateCaseType(r.Context(), gen.CreateCaseTypeParams{
-		CompanyID: companyID,
-		Key:       req.Key,
-		Name:      req.Name,
+		Key:  req.Key,
+		Name: req.Name,
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -139,13 +125,7 @@ func (h *CaseTypesHandler) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *CaseTypesHandler) list(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	rows, err := h.DB.Q.ListCaseTypesByCompany(r.Context(), companyID)
+	rows, err := h.DB.Q.ListCaseTypes(r.Context())
 	if err != nil {
 		api.WriteInternal(w, err)
 		return
@@ -157,9 +137,6 @@ func (h *CaseTypesHandler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Bulk-fetch values for all case types to avoid N+1.
-	// We load values per ID since ListCaseTypeValues takes a single ID.
-	// For correctness and tenancy safety, iterate over the already-filtered rows.
 	for _, row := range rows {
 		vals, err := h.DB.Q.ListCaseTypeValues(r.Context(), row.ID)
 		if err != nil {
@@ -174,18 +151,13 @@ func (h *CaseTypesHandler) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *CaseTypesHandler) get(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
 	id, ok := parseUUIDParam(r, "id")
 	if !ok {
 		api.WriteNotFound(w, "case type not found")
 		return
 	}
 
-	ct, err := h.DB.Q.GetCaseTypeByID(r.Context(), gen.GetCaseTypeByIDParams{ID: id, CompanyID: companyID})
+	ct, err := h.DB.Q.GetCaseTypeByID(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			api.WriteNotFound(w, "case type not found")
@@ -206,21 +178,13 @@ func (h *CaseTypesHandler) get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *CaseTypesHandler) update(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
 	id, ok := parseUUIDParam(r, "id")
 	if !ok {
 		api.WriteNotFound(w, "case type not found")
 		return
 	}
 
-	// Load the existing row first: ensures cross-tenant access returns 404
-	// before we touch any user input, and provides the persisted key for
-	// immutability enforcement.
-	existing, err := h.DB.Q.GetCaseTypeByID(r.Context(), gen.GetCaseTypeByIDParams{ID: id, CompanyID: companyID})
+	existing, err := h.DB.Q.GetCaseTypeByID(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			api.WriteNotFound(w, "case type not found")
@@ -250,9 +214,8 @@ func (h *CaseTypesHandler) update(w http.ResponseWriter, r *http.Request) {
 
 	qtx := h.DB.Q.WithTx(tx)
 	ct, err := qtx.UpdateCaseType(r.Context(), gen.UpdateCaseTypeParams{
-		ID:        existing.ID,
-		CompanyID: companyID,
-		Name:      req.Name,
+		ID:   existing.ID,
+		Name: req.Name,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -263,7 +226,6 @@ func (h *CaseTypesHandler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Replace values wholesale: delete then insert.
 	if err := qtx.DeleteCaseTypeValues(r.Context(), ct.ID); err != nil {
 		api.WriteInternal(w, err)
 		return
@@ -285,18 +247,13 @@ func (h *CaseTypesHandler) update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *CaseTypesHandler) delete(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
 	id, ok := parseUUIDParam(r, "id")
 	if !ok {
 		api.WriteNotFound(w, "case type not found")
 		return
 	}
 
-	affected, err := h.DB.Q.DeleteCaseType(r.Context(), gen.DeleteCaseTypeParams{ID: id, CompanyID: companyID})
+	affected, err := h.DB.Q.DeleteCaseType(r.Context(), id)
 	if err != nil {
 		api.WriteInternal(w, err)
 		return
@@ -310,8 +267,6 @@ func (h *CaseTypesHandler) delete(w http.ResponseWriter, r *http.Request) {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-// persistCaseTypeValues inserts values for a case type within the caller's
-// transaction. Returns the response-ready slice, or an error.
 func persistCaseTypeValues(ctx context.Context, qtx *gen.Queries, ctID pgtype.UUID, values []validator.CaseTypeValueDTO) ([]CaseTypeValueResponse, error) {
 	result := make([]CaseTypeValueResponse, 0, len(values))
 	for _, v := range values {

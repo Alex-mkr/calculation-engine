@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/mekari/calculation-engine/server/internal/api/integration"
-	"github.com/mekari/calculation-engine/server/internal/tenancy"
 )
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
@@ -26,15 +25,11 @@ func newIntegrationServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
-const (
-	companyA = "company-alpha"
-	companyB = "company-beta"
-)
 
-// createVariable creates a variable and returns its id string.
-func createVariable(t *testing.T, srv *httptest.Server, companyID string, body map[string]any) string {
+// createVariableFor creates a variable under defID and returns its id string.
+func createVariableFor(t *testing.T, srv *httptest.Server, defID string, body map[string]any) string {
 	t.Helper()
-	resp := doRequest(t, srv, http.MethodPost, "/variables", companyID, body)
+	resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
 	require.Equal(t, http.StatusCreated, resp.StatusCode, "create variable: %s", resp.bodyString())
 	var v map[string]any
 	require.NoError(t, json.Unmarshal(resp.Body, &v))
@@ -44,9 +39,9 @@ func createVariable(t *testing.T, srv *httptest.Server, companyID string, body m
 }
 
 // createDefinition creates a definition and returns its id.
-func createDefinition(t *testing.T, srv *httptest.Server, companyID string, key, name string) string {
+func createDefinition(t *testing.T, srv *httptest.Server, _ string, key, name string) string {
 	t.Helper()
-	resp := doRequest(t, srv, http.MethodPost, "/definitions", companyID, map[string]any{
+	resp := doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
 		"key":  key,
 		"name": name,
 	})
@@ -59,18 +54,18 @@ func createDefinition(t *testing.T, srv *httptest.Server, companyID string, key,
 }
 
 // saveAndPublishDraft saves a draft rule tree and publishes it, returning the published version.
-func saveAndPublishDraft(t *testing.T, srv *httptest.Server, companyID, defID string, ruleTree map[string]any, varIDs []string) map[string]any {
+// varIDs is accepted but ignored — variables are scoped to the definition, not the version.
+func saveAndPublishDraft(t *testing.T, srv *httptest.Server, _ string, defID string, ruleTree map[string]any, _ []string) map[string]any {
 	t.Helper()
 
 	// Save draft.
-	saveresp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", companyID, map[string]any{
-		"ruleTree":    ruleTree,
-		"variableIds": varIDs,
+	saveresp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", "", map[string]any{
+		"ruleTree": ruleTree,
 	})
 	require.Equal(t, http.StatusOK, saveresp.StatusCode, "save draft: %s", saveresp.bodyString())
 
 	// Publish.
-	pubresp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/publish", companyID, nil)
+	pubresp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/publish", "", nil)
 	require.Equal(t, http.StatusOK, pubresp.StatusCode, "publish: %s", pubresp.bodyString())
 	var v map[string]any
 	require.NoError(t, json.Unmarshal(pubresp.Body, &v))
@@ -92,7 +87,7 @@ func TestDefinitions_Create(t *testing.T) {
 	srv := newServer(t)
 
 	t.Run("happy path", func(t *testing.T) {
-		resp := doRequest(t, srv, http.MethodPost, "/definitions", companyA, map[string]any{
+		resp := doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
 			"key":  "my_rule",
 			"name": "My Rule",
 		})
@@ -104,53 +99,35 @@ func TestDefinitions_Create(t *testing.T) {
 		assert.NotEmpty(t, d["id"])
 	})
 
-	t.Run("duplicate key same company → 409", func(t *testing.T) {
-		createDefinition(t, srv, companyA, "dup_rule", "Dup Rule")
-		resp := doRequest(t, srv, http.MethodPost, "/definitions", companyA, map[string]any{
+	t.Run("duplicate key → 409", func(t *testing.T) {
+		createDefinition(t, srv, "", "dup_rule", "Dup Rule")
+		resp := doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
 			"key":  "dup_rule",
 			"name": "Dup Rule 2",
 		})
 		assert.Equal(t, http.StatusConflict, resp.StatusCode)
 	})
 
-	t.Run("duplicate key different company → 201", func(t *testing.T) {
-		createDefinition(t, srv, companyA, "shared_key", "Shared")
-		resp := doRequest(t, srv, http.MethodPost, "/definitions", companyB, map[string]any{
-			"key":  "shared_key",
-			"name": "Shared B",
-		})
-		assert.Equal(t, http.StatusCreated, resp.StatusCode)
-	})
-
 	t.Run("missing key → 422", func(t *testing.T) {
-		resp := doRequest(t, srv, http.MethodPost, "/definitions", companyA, map[string]any{
+		resp := doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
 			"name": "No Key",
 		})
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 	})
 
 	t.Run("missing name → 422", func(t *testing.T) {
-		resp := doRequest(t, srv, http.MethodPost, "/definitions", companyA, map[string]any{
+		resp := doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
 			"key": "no_name_rule",
 		})
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 	})
 
 	t.Run("invalid key format → 422", func(t *testing.T) {
-		resp := doRequest(t, srv, http.MethodPost, "/definitions", companyA, map[string]any{
+		resp := doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
 			"key":  "InvalidKey",
 			"name": "Invalid",
 		})
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
-	})
-
-	t.Run("no company header → 500", func(t *testing.T) {
-		resp := doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
-			"key":  "orphan",
-			"name": "No company",
-		})
-		// Tenancy middleware returns error — internal or 401 depending on impl.
-		assert.GreaterOrEqual(t, resp.StatusCode, 400)
 	})
 }
 
@@ -161,7 +138,7 @@ func TestDefinitions_List(t *testing.T) {
 	srv := newServer(t)
 
 	t.Run("empty list", func(t *testing.T) {
-		resp := doRequest(t, srv, http.MethodGet, "/definitions", companyA, nil)
+		resp := doRequest(t, srv, http.MethodGet, "/definitions", "", nil)
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		var list map[string]any
 		require.NoError(t, json.Unmarshal(resp.Body, &list))
@@ -169,29 +146,12 @@ func TestDefinitions_List(t *testing.T) {
 		assert.Len(t, defs, 0)
 	})
 
-	t.Run("only own company returned", func(t *testing.T) {
-		createDefinition(t, srv, companyA, "rule_a", "Rule A")
-		createDefinition(t, srv, companyB, "rule_b", "Rule B")
-
-		respA := doRequest(t, srv, http.MethodGet, "/definitions", companyA, nil)
-		var listA map[string]any
-		require.NoError(t, json.Unmarshal(respA.Body, &listA))
-		defsA, _ := listA["definitions"].([]any)
-		assert.Len(t, defsA, 1)
-
-		respB := doRequest(t, srv, http.MethodGet, "/definitions", companyB, nil)
-		var listB map[string]any
-		require.NoError(t, json.Unmarshal(respB.Body, &listB))
-		defsB, _ := listB["definitions"].([]any)
-		assert.Len(t, defsB, 1)
-	})
-
 	t.Run("multiple definitions returned", func(t *testing.T) {
-		// companyA already has rule_a from above + 2 more.
-		createDefinition(t, srv, companyA, "rule_c", "Rule C")
-		createDefinition(t, srv, companyA, "rule_d", "Rule D")
+		createDefinition(t, srv, "", "rule_x", "Rule X")
+		createDefinition(t, srv, "", "rule_y", "Rule Y")
+		createDefinition(t, srv, "", "rule_z", "Rule Z")
 
-		resp := doRequest(t, srv, http.MethodGet, "/definitions", companyA, nil)
+		resp := doRequest(t, srv, http.MethodGet, "/definitions", "", nil)
 		var list map[string]any
 		require.NoError(t, json.Unmarshal(resp.Body, &list))
 		defs, _ := list["definitions"].([]any)
@@ -206,8 +166,8 @@ func TestDefinitions_Get(t *testing.T) {
 	srv := newServer(t)
 
 	t.Run("happy path returns definition + empty versions", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyA, "get_rule", "Get Rule")
-		resp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID, companyA, nil)
+		defID := createDefinition(t, srv, "", "get_rule", "Get Rule")
+		resp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID, "", nil)
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		var d map[string]any
 		require.NoError(t, json.Unmarshal(resp.Body, &d))
@@ -217,19 +177,13 @@ func TestDefinitions_Get(t *testing.T) {
 		assert.Len(t, versions, 0)
 	})
 
-	t.Run("cross-company → 404", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyA, "private_rule", "Private")
-		resp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID, companyB, nil)
-		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
-	})
-
 	t.Run("nonexistent id → 404", func(t *testing.T) {
-		resp := doRequest(t, srv, http.MethodGet, "/definitions/00000000-0000-0000-0000-000000000099", companyA, nil)
+		resp := doRequest(t, srv, http.MethodGet, "/definitions/00000000-0000-0000-0000-000000000099", "", nil)
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
 
 	t.Run("malformed UUID → 404", func(t *testing.T) {
-		resp := doRequest(t, srv, http.MethodGet, "/definitions/not-a-uuid", companyA, nil)
+		resp := doRequest(t, srv, http.MethodGet, "/definitions/not-a-uuid", "", nil)
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
 }
@@ -241,10 +195,9 @@ func TestDefinitions_UpdateDraft(t *testing.T) {
 	srv := newServer(t)
 
 	t.Run("happy path: constant formula", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyA, "const_rule", "Const Rule")
-		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-			"ruleTree":    simpleFormulaTree("100"),
-			"variableIds": []string{},
+		defID := createDefinition(t, srv, "", "const_rule", "Const Rule")
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", "", map[string]any{
+			"ruleTree": simpleFormulaTree("100"),
 		})
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		var v map[string]any
@@ -254,77 +207,45 @@ func TestDefinitions_UpdateDraft(t *testing.T) {
 	})
 
 	t.Run("happy path: formula referencing a variable", func(t *testing.T) {
-		// Create a float variable first.
-		varID := createVariable(t, srv, companyA, map[string]any{
+		defID := createDefinition(t, srv, "", "price_rule", "Price Rule")
+		// Create a float variable under this definition.
+		createVariableFor(t, srv, defID, map[string]any{
 			"key":      "price",
 			"name":     "Price",
 			"type":     "float",
 			"required": true,
 		})
-		defID := createDefinition(t, srv, companyA, "price_rule", "Price Rule")
-		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-			"ruleTree":    simpleFormulaTree("{price} * 2"),
-			"variableIds": []string{varID},
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", "", map[string]any{
+			"ruleTree": simpleFormulaTree("{price} * 2"),
 		})
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 	})
 
 	t.Run("unknown variable in tree → 422", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyA, "bad_vars_rule", "Bad Vars")
-		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-			"ruleTree":    simpleFormulaTree("{ghost_var} * 2"),
-			"variableIds": []string{},
+		defID := createDefinition(t, srv, "", "bad_vars_rule", "Bad Vars")
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", "", map[string]any{
+			"ruleTree": simpleFormulaTree("{ghost_var} * 2"),
 		})
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
-	})
-
-	t.Run("variable from wrong company → 422", func(t *testing.T) {
-		// varID belongs to companyB, but we're making a request for companyA.
-		varID := createVariable(t, srv, companyB, map[string]any{
-			"key":      "b_var",
-			"name":     "B Var",
-			"type":     "float",
-			"required": false,
-		})
-		defID := createDefinition(t, srv, companyA, "cross_var_rule", "Cross Var")
-		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-			"ruleTree":    simpleFormulaTree("100"),
-			"variableIds": []string{varID},
-		})
-		// The cross-company variable is not visible → UNKNOWN_VARIABLE or similar.
-		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
-	})
-
-	t.Run("cross-company definition → 404", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyB, "b_rule", "B Rule")
-		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-			"ruleTree":    simpleFormulaTree("100"),
-			"variableIds": []string{},
-		})
-		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
 
 	t.Run("missing ruleTree → 422", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyA, "missing_tree", "Missing Tree")
-		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-			"variableIds": []string{},
-		})
+		defID := createDefinition(t, srv, "", "missing_tree", "Missing Tree")
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", "", map[string]any{})
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 	})
 
 	t.Run("second save to same draft replaces tree", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyA, "replace_rule", "Replace Rule")
+		defID := createDefinition(t, srv, "", "replace_rule", "Replace Rule")
 		// First draft.
-		resp1 := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-			"ruleTree":    simpleFormulaTree("1"),
-			"variableIds": []string{},
+		resp1 := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", "", map[string]any{
+			"ruleTree": simpleFormulaTree("1"),
 		})
 		require.Equal(t, http.StatusOK, resp1.StatusCode)
 
 		// Second draft — same version number.
-		resp2 := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-			"ruleTree":    simpleFormulaTree("2"),
-			"variableIds": []string{},
+		resp2 := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", "", map[string]any{
+			"ruleTree": simpleFormulaTree("2"),
 		})
 		require.Equal(t, http.StatusOK, resp2.StatusCode)
 		var v2 map[string]any
@@ -341,10 +262,9 @@ func TestDefinitions_Validate(t *testing.T) {
 	srv := newServer(t)
 
 	t.Run("valid constant formula → valid=true", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyA, "val_rule", "Val Rule")
-		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/validate", companyA, map[string]any{
-			"ruleTree":    simpleFormulaTree("42"),
-			"variableIds": []string{},
+		defID := createDefinition(t, srv, "", "val_rule", "Val Rule")
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/validate", "", map[string]any{
+			"ruleTree": simpleFormulaTree("42"),
 		})
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		var vr map[string]any
@@ -354,10 +274,9 @@ func TestDefinitions_Validate(t *testing.T) {
 	})
 
 	t.Run("unknown variable → valid=false with UNKNOWN_VARIABLE error", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyA, "inv_rule", "Inv Rule")
-		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/validate", companyA, map[string]any{
-			"ruleTree":    simpleFormulaTree("{ghost}"),
-			"variableIds": []string{},
+		defID := createDefinition(t, srv, "", "inv_rule", "Inv Rule")
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/validate", "", map[string]any{
+			"ruleTree": simpleFormulaTree("{ghost}"),
 		})
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		var vr map[string]any
@@ -370,14 +289,12 @@ func TestDefinitions_Validate(t *testing.T) {
 	})
 
 	t.Run("validate does not persist changes", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyA, "no_persist_rule", "No Persist")
-		// Run validate.
-		doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/validate", companyA, map[string]any{
-			"ruleTree":    simpleFormulaTree("100"),
-			"variableIds": []string{},
+		defID := createDefinition(t, srv, "", "no_persist_rule", "No Persist")
+		doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/validate", "", map[string]any{
+			"ruleTree": simpleFormulaTree("100"),
 		})
 		// Get definition — no versions should exist.
-		resp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID, companyA, nil)
+		resp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID, "", nil)
 		var d map[string]any
 		require.NoError(t, json.Unmarshal(resp.Body, &d))
 		versions, _ := d["versions"].([]any)
@@ -392,20 +309,19 @@ func TestDefinitions_Publish(t *testing.T) {
 	srv := newServer(t)
 
 	t.Run("happy path: save draft then publish", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyA, "pub_rule", "Pub Rule")
-		v := saveAndPublishDraft(t, srv, companyA, defID, simpleFormulaTree("100"), []string{})
+		defID := createDefinition(t, srv, "", "pub_rule", "Pub Rule")
+		v := saveAndPublishDraft(t, srv, "", defID, simpleFormulaTree("100"), nil)
 		assert.Equal(t, "published", v["status"])
 		assert.Equal(t, float64(1), v["version"])
 	})
 
 	t.Run("published version is immutable: second save creates new draft (version 2)", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyA, "immut_rule", "Immutable Rule")
-		saveAndPublishDraft(t, srv, companyA, defID, simpleFormulaTree("10"), []string{})
+		defID := createDefinition(t, srv, "", "immut_rule", "Immutable Rule")
+		saveAndPublishDraft(t, srv, "", defID, simpleFormulaTree("10"), nil)
 
 		// Save a new draft.
-		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-			"ruleTree":    simpleFormulaTree("20"),
-			"variableIds": []string{},
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", "", map[string]any{
+			"ruleTree": simpleFormulaTree("20"),
 		})
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		var draft map[string]any
@@ -415,42 +331,22 @@ func TestDefinitions_Publish(t *testing.T) {
 	})
 
 	t.Run("publish with no draft → 409", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyA, "no_draft_rule", "No Draft")
-		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/publish", companyA, nil)
+		defID := createDefinition(t, srv, "", "no_draft_rule", "No Draft")
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/publish", "", nil)
 		assert.Equal(t, http.StatusConflict, resp.StatusCode)
 	})
 
-	t.Run("publish invalid draft → 422 with errors", func(t *testing.T) {
-		// Create a definition with a valid draft first, but then directly
-		// put an invalid tree using the update endpoint with an invalid ref.
-		// Since the validator rejects it at save time, we need a different approach.
-		// Instead: directly call publish on a saved-but-invalid draft is not possible
-		// because save-time validation always runs. This confirms the save-time
-		// firewall works: you cannot get an invalid tree into a draft.
-
-		// Test: try to save an invalid draft (unknown var) → 422, no draft created.
-		defID := createDefinition(t, srv, companyA, "invalid_draft", "Invalid Draft")
-		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-			"ruleTree":    simpleFormulaTree("{unknown_var}"),
-			"variableIds": []string{},
+	t.Run("publish invalid draft → save-time firewall prevents it", func(t *testing.T) {
+		// Save-time validation prevents an invalid tree from being saved at all.
+		defID := createDefinition(t, srv, "", "invalid_draft", "Invalid Draft")
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", "", map[string]any{
+			"ruleTree": simpleFormulaTree("{unknown_var}"),
 		})
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 
 		// No draft was created, so publish should return 409.
-		pubResp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/publish", companyA, nil)
+		pubResp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/publish", "", nil)
 		assert.Equal(t, http.StatusConflict, pubResp.StatusCode)
-	})
-
-	t.Run("cross-company publish → 404", func(t *testing.T) {
-		defID := createDefinition(t, srv, companyA, "cross_pub_rule", "Cross Pub")
-		// Save draft for companyA.
-		doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-			"ruleTree":    simpleFormulaTree("100"),
-			"variableIds": []string{},
-		})
-		// Try to publish as companyB.
-		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/publish", companyB, nil)
-		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
 }
 
@@ -460,19 +356,13 @@ func TestDefinitions_VersionMonotonicity(t *testing.T) {
 	defer truncate(t)
 	srv := newServer(t)
 
-	defID := createDefinition(t, srv, companyA, "mono_rule", "Mono Rule")
+	defID := createDefinition(t, srv, "", "mono_rule", "Mono Rule")
 
-	// Publish v1.
-	saveAndPublishDraft(t, srv, companyA, defID, simpleFormulaTree("1"), []string{})
+	saveAndPublishDraft(t, srv, "", defID, simpleFormulaTree("1"), nil)
+	saveAndPublishDraft(t, srv, "", defID, simpleFormulaTree("2"), nil)
+	saveAndPublishDraft(t, srv, "", defID, simpleFormulaTree("3"), nil)
 
-	// Publish v2.
-	saveAndPublishDraft(t, srv, companyA, defID, simpleFormulaTree("2"), []string{})
-
-	// Publish v3.
-	saveAndPublishDraft(t, srv, companyA, defID, simpleFormulaTree("3"), []string{})
-
-	// Get definition and check versions are listed 3, 2, 1 (descending).
-	resp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID, companyA, nil)
+	resp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID, "", nil)
 	var d map[string]any
 	require.NoError(t, json.Unmarshal(resp.Body, &d))
 	versions, _ := d["versions"].([]any)
@@ -489,23 +379,22 @@ func TestDefinitions_FullLifecycle(t *testing.T) {
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
 
-	// 1. Create a variable.
-	varID := createVariable(t, cfgSrv, companyA, map[string]any{
+	// 1. Create a definition.
+	defID := createDefinition(t, cfgSrv, "", "lifecycle_rule", "Lifecycle Rule")
+
+	// 2. Create a variable under the definition.
+	createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key":      "base_amount",
 		"name":     "Base Amount",
 		"type":     "float",
 		"required": true,
 	})
 
-	// 2. Create a definition with the variable.
-	defID := createDefinition(t, cfgSrv, companyA, "lifecycle_rule", "Lifecycle Rule")
-
 	ruleTree := simpleFormulaTree("{base_amount} * 2")
 
 	// 3. Validate tree first (no side effects).
-	valResp := doRequest(t, cfgSrv, http.MethodPost, "/definitions/"+defID+"/validate", companyA, map[string]any{
-		"ruleTree":    ruleTree,
-		"variableIds": []string{varID},
+	valResp := doRequest(t, cfgSrv, http.MethodPost, "/definitions/"+defID+"/validate", "", map[string]any{
+		"ruleTree": ruleTree,
 	})
 	require.Equal(t, http.StatusOK, valResp.StatusCode)
 	var vr map[string]any
@@ -513,14 +402,13 @@ func TestDefinitions_FullLifecycle(t *testing.T) {
 	assert.True(t, vr["valid"].(bool), "expected valid=true, got errors: %v", vr["errors"])
 
 	// 4. Save draft.
-	draftResp := doRequest(t, cfgSrv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-		"ruleTree":    ruleTree,
-		"variableIds": []string{varID},
+	draftResp := doRequest(t, cfgSrv, http.MethodPut, "/definitions/"+defID+"/draft", "", map[string]any{
+		"ruleTree": ruleTree,
 	})
 	require.Equal(t, http.StatusOK, draftResp.StatusCode)
 
 	// 5. Publish.
-	pubResp := doRequest(t, cfgSrv, http.MethodPost, "/definitions/"+defID+"/publish", companyA, nil)
+	pubResp := doRequest(t, cfgSrv, http.MethodPost, "/definitions/"+defID+"/publish", "", nil)
 	require.Equal(t, http.StatusOK, pubResp.StatusCode)
 	var published map[string]any
 	require.NoError(t, json.Unmarshal(pubResp.Body, &published))
@@ -528,7 +416,7 @@ func TestDefinitions_FullLifecycle(t *testing.T) {
 
 	// 6. Evaluate via the integration API.
 	evalResp := doRequest(t, intSrv, http.MethodPost, "/rules/lifecycle_rule/evaluate",
-		companyA, map[string]any{
+		"", map[string]any{
 			"variables": map[string]any{"base_amount": 50},
 			"trace":     false,
 		})
@@ -539,36 +427,6 @@ func TestDefinitions_FullLifecycle(t *testing.T) {
 	assert.Equal(t, float64(1), er["ruleVersion"])
 }
 
-// ─── Tenancy isolation ────────────────────────────────────────────────────────
-
-func TestDefinitions_TenancyIsolation(t *testing.T) {
-	defer truncate(t)
-
-	cfgSrv := newServer(t)
-	intSrv := newIntegrationServer(t)
-
-	// Company A creates and publishes a rule.
-	defID := createDefinition(t, cfgSrv, companyA, "secret_rule", "Secret Rule")
-	saveAndPublishDraft(t, cfgSrv, companyA, defID, simpleFormulaTree("999"), []string{})
-
-	// Company B cannot read Company A's definition by id.
-	resp := doRequest(t, cfgSrv, http.MethodGet, "/definitions/"+defID, companyB, nil)
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
-
-	// Company B cannot evaluate Company A's rule.
-	evalResp := doRequest(t, intSrv, http.MethodPost, "/rules/secret_rule/evaluate",
-		companyB, map[string]any{"variables": map[string]any{}})
-	assert.Equal(t, http.StatusNotFound, evalResp.StatusCode)
-
-	// Company B cannot list Company A's rules.
-	listResp := doRequest(t, intSrv, http.MethodGet, "/rules", companyB, nil)
-	require.Equal(t, http.StatusOK, listResp.StatusCode)
-	var list map[string]any
-	require.NoError(t, json.Unmarshal(listResp.Body, &list))
-	rules, _ := list["rules"].([]any)
-	assert.Len(t, rules, 0)
-}
-
 // ─── Integration API: list and get ────────────────────────────────────────────
 
 func TestIntegrationAPI_ListAndGet(t *testing.T) {
@@ -577,15 +435,14 @@ func TestIntegrationAPI_ListAndGet(t *testing.T) {
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
 
-	// Create and publish two rules.
-	defID1 := createDefinition(t, cfgSrv, companyA, "rule_one", "Rule One")
-	saveAndPublishDraft(t, cfgSrv, companyA, defID1, simpleFormulaTree("1"), []string{})
+	defID1 := createDefinition(t, cfgSrv, "", "rule_one", "Rule One")
+	saveAndPublishDraft(t, cfgSrv, "", defID1, simpleFormulaTree("1"), nil)
 
-	defID2 := createDefinition(t, cfgSrv, companyA, "rule_two", "Rule Two")
-	saveAndPublishDraft(t, cfgSrv, companyA, defID2, simpleFormulaTree("2"), []string{})
+	defID2 := createDefinition(t, cfgSrv, "", "rule_two", "Rule Two")
+	saveAndPublishDraft(t, cfgSrv, "", defID2, simpleFormulaTree("2"), nil)
 
 	t.Run("list returns both published rules", func(t *testing.T) {
-		resp := doRequest(t, intSrv, http.MethodGet, "/rules", companyA, nil)
+		resp := doRequest(t, intSrv, http.MethodGet, "/rules", "", nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		var list map[string]any
 		require.NoError(t, json.Unmarshal(resp.Body, &list))
@@ -594,7 +451,7 @@ func TestIntegrationAPI_ListAndGet(t *testing.T) {
 	})
 
 	t.Run("get rule detail by key", func(t *testing.T) {
-		resp := doRequest(t, intSrv, http.MethodGet, "/rules/rule_one", companyA, nil)
+		resp := doRequest(t, intSrv, http.MethodGet, "/rules/rule_one", "", nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		var d map[string]any
 		require.NoError(t, json.Unmarshal(resp.Body, &d))
@@ -606,17 +463,16 @@ func TestIntegrationAPI_ListAndGet(t *testing.T) {
 	})
 
 	t.Run("get rule detail with variables", func(t *testing.T) {
-		// Create a rule with a variable.
-		varID := createVariable(t, cfgSrv, companyA, map[string]any{
+		defID3 := createDefinition(t, cfgSrv, "", "rule_three", "Rule Three")
+		createVariableFor(t, cfgSrv, defID3, map[string]any{
 			"key":      "amount",
 			"name":     "Amount",
 			"type":     "float",
 			"required": true,
 		})
-		defID3 := createDefinition(t, cfgSrv, companyA, "rule_three", "Rule Three")
-		saveAndPublishDraft(t, cfgSrv, companyA, defID3, simpleFormulaTree("{amount} + 1"), []string{varID})
+		saveAndPublishDraft(t, cfgSrv, "", defID3, simpleFormulaTree("{amount} + 1"), nil)
 
-		resp := doRequest(t, intSrv, http.MethodGet, "/rules/rule_three", companyA, nil)
+		resp := doRequest(t, intSrv, http.MethodGet, "/rules/rule_three", "", nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		var d map[string]any
 		require.NoError(t, json.Unmarshal(resp.Body, &d))
@@ -629,7 +485,7 @@ func TestIntegrationAPI_ListAndGet(t *testing.T) {
 	})
 
 	t.Run("unknown key → 404", func(t *testing.T) {
-		resp := doRequest(t, intSrv, http.MethodGet, "/rules/no_such_rule", companyA, nil)
+		resp := doRequest(t, intSrv, http.MethodGet, "/rules/no_such_rule", "", nil)
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
 }
@@ -642,8 +498,8 @@ func TestIntegrationAPI_Evaluate(t *testing.T) {
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
 
-	// Create a rule: if score > 50 then score * 2, else score.
-	scoreVarID := createVariable(t, cfgSrv, companyA, map[string]any{
+	defID := createDefinition(t, cfgSrv, "", "eval_test_rule", "Eval Test Rule")
+	createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key":      "score",
 		"name":     "Score",
 		"type":     "float",
@@ -670,12 +526,11 @@ func TestIntegrationAPI_Evaluate(t *testing.T) {
 		},
 	}
 
-	defID := createDefinition(t, cfgSrv, companyA, "eval_test_rule", "Eval Test Rule")
-	saveAndPublishDraft(t, cfgSrv, companyA, defID, ruleTree, []string{scoreVarID})
+	saveAndPublishDraft(t, cfgSrv, "", defID, ruleTree, nil)
 
 	t.Run("score > 50: value = score * 2", func(t *testing.T) {
 		resp := doRequest(t, intSrv, http.MethodPost, "/rules/eval_test_rule/evaluate",
-			companyA, map[string]any{
+			"", map[string]any{
 				"variables": map[string]any{"score": 80},
 			})
 		require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
@@ -686,7 +541,7 @@ func TestIntegrationAPI_Evaluate(t *testing.T) {
 
 	t.Run("score = 50: uses else branch (score)", func(t *testing.T) {
 		resp := doRequest(t, intSrv, http.MethodPost, "/rules/eval_test_rule/evaluate",
-			companyA, map[string]any{
+			"", map[string]any{
 				"variables": map[string]any{"score": 50},
 			})
 		require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
@@ -697,15 +552,15 @@ func TestIntegrationAPI_Evaluate(t *testing.T) {
 
 	t.Run("missing required variable → 422", func(t *testing.T) {
 		resp := doRequest(t, intSrv, http.MethodPost, "/rules/eval_test_rule/evaluate",
-			companyA, map[string]any{
-				"variables": map[string]any{}, // score not provided
+			"", map[string]any{
+				"variables": map[string]any{},
 			})
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 	})
 
 	t.Run("unknown rule → 404", func(t *testing.T) {
 		resp := doRequest(t, intSrv, http.MethodPost, "/rules/nonexistent/evaluate",
-			companyA, map[string]any{
+			"", map[string]any{
 				"variables": map[string]any{},
 			})
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
@@ -713,7 +568,7 @@ func TestIntegrationAPI_Evaluate(t *testing.T) {
 
 	t.Run("with trace=true returns trace in response", func(t *testing.T) {
 		resp := doRequest(t, intSrv, http.MethodPost, "/rules/eval_test_rule/evaluate",
-			companyA, map[string]any{
+			"", map[string]any{
 				"variables": map[string]any{"score": 100},
 				"trace":     true,
 			})
@@ -732,8 +587,8 @@ func TestIntegrationAPI_EvaluateWithEnum(t *testing.T) {
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
 
-	// Create enum variable: tier = premium (1.2) | standard (1.0).
-	tierVarID := createVariable(t, cfgSrv, companyA, map[string]any{
+	defID := createDefinition(t, cfgSrv, "", "enum_rule", "Enum Rule")
+	createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key":      "tier",
 		"name":     "Tier",
 		"type":     "float",
@@ -744,19 +599,17 @@ func TestIntegrationAPI_EvaluateWithEnum(t *testing.T) {
 			{"key": "Standard", "value": 1.0},
 		},
 	})
-	priceVarID := createVariable(t, cfgSrv, companyA, map[string]any{
+	createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key":      "price",
 		"name":     "Price",
 		"type":     "float",
 		"required": true,
 	})
-
-	defID := createDefinition(t, cfgSrv, companyA, "enum_rule", "Enum Rule")
-	saveAndPublishDraft(t, cfgSrv, companyA, defID, simpleFormulaTree("{price} * {tier}"), []string{priceVarID, tierVarID})
+	saveAndPublishDraft(t, cfgSrv, "", defID, simpleFormulaTree("{price} * {tier}"), nil)
 
 	t.Run("enum value by numeric value", func(t *testing.T) {
 		resp := doRequest(t, intSrv, http.MethodPost, "/rules/enum_rule/evaluate",
-			companyA, map[string]any{
+			"", map[string]any{
 				"variables": map[string]any{"price": 100, "tier": 1.2},
 			})
 		require.Equal(t, http.StatusOK, resp.StatusCode, "%s", resp.bodyString())
@@ -767,7 +620,7 @@ func TestIntegrationAPI_EvaluateWithEnum(t *testing.T) {
 
 	t.Run("enum value by key label resolved", func(t *testing.T) {
 		resp := doRequest(t, intSrv, http.MethodPost, "/rules/enum_rule/evaluate",
-			companyA, map[string]any{
+			"", map[string]any{
 				"variables": map[string]any{"price": 100, "tier": "Premium"},
 			})
 		require.Equal(t, http.StatusOK, resp.StatusCode, "%s", resp.bodyString())
@@ -778,7 +631,7 @@ func TestIntegrationAPI_EvaluateWithEnum(t *testing.T) {
 
 	t.Run("enum value not in set → 422", func(t *testing.T) {
 		resp := doRequest(t, intSrv, http.MethodPost, "/rules/enum_rule/evaluate",
-			companyA, map[string]any{
+			"", map[string]any{
 				"variables": map[string]any{"price": 100, "tier": 9.9},
 			})
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
@@ -791,15 +644,12 @@ func TestDefinitions_ConcurrentPublish(t *testing.T) {
 	defer truncate(t)
 	srv := newServer(t)
 
-	defID := createDefinition(t, srv, companyA, "race_rule", "Race Rule")
-	// Save a single draft.
-	draftResp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-		"ruleTree":    simpleFormulaTree("1"),
-		"variableIds": []string{},
+	defID := createDefinition(t, srv, "", "race_rule", "Race Rule")
+	draftResp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/draft", "", map[string]any{
+		"ruleTree": simpleFormulaTree("1"),
 	})
 	require.Equal(t, http.StatusOK, draftResp.StatusCode)
 
-	// Fire two concurrent publishes; exactly one should succeed.
 	const goroutines = 5
 	results := make([]int, goroutines)
 	done := make(chan struct{})
@@ -807,7 +657,7 @@ func TestDefinitions_ConcurrentPublish(t *testing.T) {
 	for i := 0; i < goroutines; i++ {
 		go func(idx int) {
 			defer func() { done <- struct{}{} }()
-			resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/publish", companyA, nil)
+			resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/publish", "", nil)
 			results[idx] = resp.StatusCode
 		}(i)
 	}
@@ -837,8 +687,8 @@ func TestIntegrationAPI_RuleDetail_EnumOptions(t *testing.T) {
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
 
-	// Create string enum variable.
-	statusVarID := createVariable(t, cfgSrv, companyA, map[string]any{
+	defID := createDefinition(t, cfgSrv, "", "status_rule", "Status Rule")
+	createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key":      "status",
 		"name":     "Status",
 		"type":     "string",
@@ -869,11 +719,9 @@ func TestIntegrationAPI_RuleDetail_EnumOptions(t *testing.T) {
 			"else": simpleFormulaTree("0"),
 		},
 	}
-	defID := createDefinition(t, cfgSrv, companyA, "status_rule", "Status Rule")
-	saveAndPublishDraft(t, cfgSrv, companyA, defID, ruleTree, []string{statusVarID})
+	saveAndPublishDraft(t, cfgSrv, "", defID, ruleTree, nil)
 
-	// Get the rule detail from the integration API.
-	resp := doRequest(t, intSrv, http.MethodGet, "/rules/status_rule", companyA, nil)
+	resp := doRequest(t, intSrv, http.MethodGet, "/rules/status_rule", "", nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var d map[string]any
 	require.NoError(t, json.Unmarshal(resp.Body, &d))
@@ -886,9 +734,8 @@ func TestIntegrationAPI_RuleDetail_EnumOptions(t *testing.T) {
 	opts, _ := sv["options"].([]any)
 	assert.Len(t, opts, 2)
 
-	// Evaluate: status=active → 100.
 	evalResp := doRequest(t, intSrv, http.MethodPost, "/rules/status_rule/evaluate",
-		companyA, map[string]any{
+		"", map[string]any{
 			"variables": map[string]any{"status": "active"},
 		})
 	require.Equal(t, http.StatusOK, evalResp.StatusCode, "%s", evalResp.bodyString())
@@ -897,24 +744,7 @@ func TestIntegrationAPI_RuleDetail_EnumOptions(t *testing.T) {
 	assert.Equal(t, "100.00", er["value"])
 }
 
-// ─── version number with correct tenancy header in integration server ─────────
-
-func TestIntegrationAPI_TenancyHeader(t *testing.T) {
-	t.Run("missing company header returns error", func(t *testing.T) {
-		defer truncate(t)
-		intSrv := newIntegrationServer(t)
-		req, err := http.NewRequest(http.MethodGet, intSrv.URL+"/rules", nil)
-		require.NoError(t, err)
-		// Do NOT set the company header.
-		resp, err := http.DefaultClient.Do(req)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		// Tenancy middleware enforces company header.
-		assert.GreaterOrEqual(t, resp.StatusCode, 400)
-	})
-}
-
-// ─── Integration test: draft is visible in get but not via integration API ───
+// ─── Draft not visible in integration API ─────────────────────────────────────
 
 func TestDefinitions_DraftNotVisibleInIntegration(t *testing.T) {
 	defer truncate(t)
@@ -922,22 +752,20 @@ func TestDefinitions_DraftNotVisibleInIntegration(t *testing.T) {
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
 
-	// Create a definition with only a draft (not published).
-	defID := createDefinition(t, cfgSrv, companyA, "draft_only_rule", "Draft Only")
-	doRequest(t, cfgSrv, http.MethodPut, "/definitions/"+defID+"/draft", companyA, map[string]any{
-		"ruleTree":    simpleFormulaTree("42"),
-		"variableIds": []string{},
+	defID := createDefinition(t, cfgSrv, "", "draft_only_rule", "Draft Only")
+	doRequest(t, cfgSrv, http.MethodPut, "/definitions/"+defID+"/draft", "", map[string]any{
+		"ruleTree": simpleFormulaTree("42"),
 	})
 
 	// The config API can see the draft.
-	getResp := doRequest(t, cfgSrv, http.MethodGet, "/definitions/"+defID, companyA, nil)
+	getResp := doRequest(t, cfgSrv, http.MethodGet, "/definitions/"+defID, "", nil)
 	require.Equal(t, http.StatusOK, getResp.StatusCode)
 	var d map[string]any
 	require.NoError(t, json.Unmarshal(getResp.Body, &d))
 	assert.NotNil(t, d["draft"])
 
 	// The integration API cannot see an unpublished rule.
-	listResp := doRequest(t, intSrv, http.MethodGet, "/rules", companyA, nil)
+	listResp := doRequest(t, intSrv, http.MethodGet, "/rules", "", nil)
 	require.Equal(t, http.StatusOK, listResp.StatusCode)
 	var list map[string]any
 	require.NoError(t, json.Unmarshal(listResp.Body, &list))
@@ -945,10 +773,146 @@ func TestDefinitions_DraftNotVisibleInIntegration(t *testing.T) {
 	assert.Len(t, rules, 0)
 
 	evalResp := doRequest(t, intSrv, http.MethodPost, "/rules/draft_only_rule/evaluate",
-		companyA, map[string]any{"variables": map[string]any{}})
+		"", map[string]any{"variables": map[string]any{}})
 	assert.Equal(t, http.StatusNotFound, evalResp.StatusCode)
 }
 
-// Suppress unused import warning from fmt.
+// ─── R1: description + companyId round-trips ─────────────────────────────────
+
+func TestDefinitions_DescriptionAndCompanyID_RoundTrip(t *testing.T) {
+	defer truncate(t)
+	srv := newServer(t)
+	intSrv := newIntegrationServer(t)
+
+	t.Run("create with description and companyId, then get returns them", func(t *testing.T) {
+		resp := doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
+			"key":         "desc_rule",
+			"name":        "Desc Rule",
+			"description": "Vehicle premium calculation.",
+			"companyId":   "mekari-corp",
+		})
+		require.Equal(t, http.StatusCreated, resp.StatusCode, "create: %s", resp.bodyString())
+		d := decodeJSON(t, resp)
+		assert.Equal(t, "Vehicle premium calculation.", d["description"])
+		assert.Equal(t, "mekari-corp", d["companyId"])
+		id := d["id"].(string)
+
+		getResp := doRequest(t, srv, http.MethodGet, "/definitions/"+id, "", nil)
+		require.Equal(t, http.StatusOK, getResp.StatusCode)
+		got := decodeJSON(t, getResp)
+		assert.Equal(t, "Vehicle premium calculation.", got["description"])
+		assert.Equal(t, "mekari-corp", got["companyId"])
+	})
+
+	t.Run("list returns description and companyId", func(t *testing.T) {
+		doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
+			"key":         "list_desc_rule",
+			"name":        "List Desc Rule",
+			"description": "List desc.",
+			"companyId":   "corp-123",
+		})
+
+		listResp := doRequest(t, srv, http.MethodGet, "/definitions", "", nil)
+		require.Equal(t, http.StatusOK, listResp.StatusCode)
+		list := decodeJSON(t, listResp)
+		defs, _ := list["definitions"].([]any)
+		found := false
+		for _, item := range defs {
+			m := item.(map[string]any)
+			if m["key"] == "list_desc_rule" {
+				assert.Equal(t, "List desc.", m["description"])
+				assert.Equal(t, "corp-123", m["companyId"])
+				found = true
+			}
+		}
+		assert.True(t, found, "expected list_desc_rule in response")
+	})
+
+	t.Run("create without description/companyId defaults to empty string", func(t *testing.T) {
+		resp := doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
+			"key":  "no_desc_rule",
+			"name": "No Desc",
+		})
+		require.Equal(t, http.StatusCreated, resp.StatusCode)
+		d := decodeJSON(t, resp)
+		assert.Equal(t, "", d["description"])
+		assert.Equal(t, "", d["companyId"])
+	})
+
+	t.Run("description over 2000 chars → 422", func(t *testing.T) {
+		longDesc := ""
+		for i := 0; i < 2001; i++ {
+			longDesc += "x"
+		}
+		resp := doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
+			"key":         "long_desc_rule",
+			"name":        "Long Desc",
+			"description": longDesc,
+		})
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+	})
+
+	t.Run("companyId over 200 chars → 422", func(t *testing.T) {
+		longCID := ""
+		for i := 0; i < 201; i++ {
+			longCID += "x"
+		}
+		resp := doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
+			"key":       "long_cid_rule",
+			"name":      "Long CID",
+			"companyId": longCID,
+		})
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+	})
+
+	t.Run("integration detail endpoint returns description and companyId", func(t *testing.T) {
+		defID := createDefinitionWithMeta(t, srv, "detail_desc_rule", "Detail Desc", "A detail description.", "detail-corp")
+		saveAndPublishDraft(t, srv, "", defID, simpleFormulaTree("42"), nil)
+
+		detailResp := doRequest(t, intSrv, http.MethodGet, "/rules/detail_desc_rule", "", nil)
+		require.Equal(t, http.StatusOK, detailResp.StatusCode)
+		d := decodeJSON(t, detailResp)
+		assert.Equal(t, "A detail description.", d["description"])
+		assert.Equal(t, "detail-corp", d["companyId"])
+	})
+
+	t.Run("integration list returns description and companyId", func(t *testing.T) {
+		defID := createDefinitionWithMeta(t, srv, "list_meta_rule", "List Meta", "Listed desc.", "listed-corp")
+		saveAndPublishDraft(t, srv, "", defID, simpleFormulaTree("1"), nil)
+
+		listResp := doRequest(t, intSrv, http.MethodGet, "/rules", "", nil)
+		require.Equal(t, http.StatusOK, listResp.StatusCode)
+		list := decodeJSON(t, listResp)
+		rules, _ := list["rules"].([]any)
+		found := false
+		for _, item := range rules {
+			m := item.(map[string]any)
+			if m["key"] == "list_meta_rule" {
+				assert.Equal(t, "Listed desc.", m["description"])
+				assert.Equal(t, "listed-corp", m["companyId"])
+				found = true
+			}
+		}
+		assert.True(t, found, "expected list_meta_rule in integration list response")
+	})
+}
+
+// createDefinitionWithMeta creates a definition with description and companyId.
+func createDefinitionWithMeta(t *testing.T, srv *httptest.Server, key, name, description, companyID string) string {
+	t.Helper()
+	resp := doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
+		"key":         key,
+		"name":        name,
+		"description": description,
+		"companyId":   companyID,
+	})
+	require.Equal(t, http.StatusCreated, resp.StatusCode, "create definition: %s", resp.bodyString())
+	var d map[string]any
+	require.NoError(t, json.Unmarshal(resp.Body, &d))
+	id, _ := d["id"].(string)
+	require.NotEmpty(t, id)
+	return id
+}
+
+// suppress unused import warning from fmt.
 var _ = fmt.Sprintf
-var _ = tenancy.HeaderCompanyID

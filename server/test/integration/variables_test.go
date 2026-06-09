@@ -4,7 +4,6 @@ package integration_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,21 +11,16 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	configapi "github.com/mekari/calculation-engine/server/internal/api/config"
-	"github.com/mekari/calculation-engine/server/internal/tenancy"
 )
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
 // newServer returns an httptest.Server wrapping the Configuration API router.
-// Each call is isolated in HTTP terms; they share the package-level Postgres.
 func newServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	r := configapi.NewRouter(configapi.Deps{DB: testEnv.database})
@@ -51,7 +45,10 @@ func (a apiResponse) json(t *testing.T) map[string]any {
 	return out
 }
 
-func doRequest(t *testing.T, srv *httptest.Server, method, path, companyID string, body any) apiResponse {
+// doRequest performs an HTTP request against srv. The companyID arg is kept
+// for call-site readability but is not sent as a header — tenancy has been
+// removed. Pass "" if no company context is needed.
+func doRequest(t *testing.T, srv *httptest.Server, method, path, _ string, body any) apiResponse {
 	t.Helper()
 	var reader *bytes.Reader
 	if body == nil {
@@ -65,9 +62,6 @@ func doRequest(t *testing.T, srv *httptest.Server, method, path, companyID strin
 	}
 	req, err := http.NewRequest(method, srv.URL+path, reader)
 	require.NoError(t, err)
-	if companyID != "" {
-		req.Header.Set(tenancy.HeaderCompanyID, companyID)
-	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
@@ -82,11 +76,54 @@ func decodeJSON(t *testing.T, resp apiResponse) map[string]any {
 	return resp.json(t)
 }
 
+// readBody returns the response body as a string.
+func readBody(_ *testing.T, resp apiResponse) string {
+	return resp.bodyString()
+}
+
+// containsAPIErrorCode reports whether any element in the error-detail slice
+// has the given code string.
+func containsAPIErrorCode(errs []any, code string) bool {
+	for _, e := range errs {
+		m, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		if m["code"] == code {
+			return true
+		}
+	}
+	return false
+}
+
+// createAndID posts to the nested variable route under defID and returns the new variable's ID.
+func createAndID(t *testing.T, srv *httptest.Server, defID string, body any) string {
+	t.Helper()
+	resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
+	require.Equal(t, http.StatusCreated, resp.StatusCode, "body=%s", readBody(t, resp))
+	return decodeJSON(t, resp)["id"].(string)
+}
+
+// newVarsDefinition creates a fresh definition and returns its ID.
+// Used by variable tests that need an owning definition before creating variables.
+func newVarsDefinition(t *testing.T, srv *httptest.Server, keyPrefix string) string {
+	t.Helper()
+	resp := doRequest(t, srv, http.MethodPost, "/definitions", "", map[string]any{
+		"key":  keyPrefix,
+		"name": keyPrefix + " definition",
+	})
+	require.Equal(t, http.StatusCreated, resp.StatusCode, "create definition: %s", resp.bodyString())
+	id, _ := decodeJSON(t, resp)["id"].(string)
+	require.NotEmpty(t, id)
+	return id
+}
+
 // ─── create ─────────────────────────────────────────────────────────────────
 
 func TestCreateVariable_Positive(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_positive")
 
 	cases := []struct {
 		name string
@@ -107,10 +144,11 @@ func TestCreateVariable_Positive(t *testing.T) {
 			},
 		},
 		{
-			name: "array_string",
+			name: "array_string with elements",
 			body: map[string]any{
 				"key": "tags", "name": "Tags", "type": "array_string",
 				"required": false, "isEnum": false,
+				"elements": []string{"flood", "fire", "wind"},
 			},
 		},
 		{
@@ -139,7 +177,7 @@ func TestCreateVariable_Positive(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resp := doRequest(t, srv, http.MethodPost, "/variables", "acme", tc.body)
+			resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", tc.body)
 			assert.Equal(t, http.StatusCreated, resp.StatusCode)
 			out := decodeJSON(t, resp)
 			assert.NotEmpty(t, out["id"])
@@ -153,22 +191,22 @@ func TestCreateVariable_Positive(t *testing.T) {
 func TestCreateVariable_GETListAfterCreate(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_list_def")
 
-	// Create three variables under "acme".
 	createIDs := []string{}
 	for _, body := range []map[string]any{
 		{"key": "tier", "name": "Tier", "type": "string", "required": true, "isEnum": false},
 		{"key": "qty", "name": "Quantity", "type": "float", "required": false, "isEnum": false, "default": 0},
-		{"key": "tags", "name": "Tags", "type": "array_string", "required": false, "isEnum": false},
+		{"key": "tags", "name": "Tags", "type": "array_string", "required": false, "isEnum": false, "elements": []string{"a", "b"}},
 	} {
-		resp := doRequest(t, srv, http.MethodPost, "/variables", "acme", body)
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
 		require.Equal(t, http.StatusCreated, resp.StatusCode)
 		out := decodeJSON(t, resp)
 		createIDs = append(createIDs, out["id"].(string))
 	}
 
 	// LIST should return all three, in creation order, with [] not null on empty.
-	resp := doRequest(t, srv, http.MethodGet, "/variables", "acme", nil)
+	resp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID+"/variables", "", nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	out := decodeJSON(t, resp)
 	vars, ok := out["variables"].([]any)
@@ -183,6 +221,7 @@ func TestCreateVariable_GETListAfterCreate(t *testing.T) {
 func TestCreateVariable_NegativeMatrix(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_neg_def")
 
 	cases := []struct {
 		name       string
@@ -228,7 +267,7 @@ func TestCreateVariable_NegativeMatrix(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resp := doRequest(t, srv, http.MethodPost, "/variables", "acme", tc.body)
+			resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", tc.body)
 			assert.Equal(t, tc.wantStatus, resp.StatusCode)
 			out := decodeJSON(t, resp)
 			inner := out["error"].(map[string]any)
@@ -240,76 +279,35 @@ func TestCreateVariable_NegativeMatrix(t *testing.T) {
 func TestCreateVariable_DuplicateKeyReturnsConflict(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_dup_def")
 
 	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
-	resp := doRequest(t, srv, http.MethodPost, "/variables", "acme", body)
+	resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 
-	// Second create with same key → 409 DUPLICATE_KEY.
-	resp = doRequest(t, srv, http.MethodPost, "/variables", "acme", body)
+	// Second create with same key within same definition → 409 DUPLICATE_KEY.
+	resp = doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
 	out := decodeJSON(t, resp)
 	inner := out["error"].(map[string]any)
 	assert.Equal(t, "DUPLICATE_KEY", inner["code"])
 }
 
-func TestCreateVariable_DuplicateKeyAllowedAcrossCompanies(t *testing.T) {
+func TestCreateVariable_SameKeyAllowedInDifferentDefinitions(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+
+	// Two different definitions can have a variable with the same key.
+	defID1 := newVarsDefinition(t, srv, "vars_same_key_def1")
+	defID2 := newVarsDefinition(t, srv, "vars_same_key_def2")
 
 	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
-	resp := doRequest(t, srv, http.MethodPost, "/variables", "acme", body)
+
+	resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID1+"/variables", "", body)
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
-	resp = doRequest(t, srv, http.MethodPost, "/variables", "globex", body)
+
+	resp = doRequest(t, srv, http.MethodPost, "/definitions/"+defID2+"/variables", "", body)
 	assert.Equal(t, http.StatusCreated, resp.StatusCode)
-}
-
-func TestCreateVariable_TenancyHeaderRequired(t *testing.T) {
-	truncate(t)
-	srv := newServer(t)
-	body := map[string]any{"key": "tier", "name": "n", "type": "string"}
-
-	t.Run("missing header", func(t *testing.T) {
-		resp := doRequest(t, srv, http.MethodPost, "/variables", "", body)
-		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-		out := decodeJSON(t, resp)
-		inner := out["error"].(map[string]any)
-		assert.Equal(t, "UNAUTHENTICATED", inner["code"])
-	})
-
-	t.Run("whitespace header", func(t *testing.T) {
-		req, err := http.NewRequest(http.MethodPost, srv.URL+"/variables", bytes.NewReader([]byte(`{}`)))
-		require.NoError(t, err)
-		req.Header.Set(tenancy.HeaderCompanyID, "   ")
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-	})
-}
-
-func TestCreateVariable_CompanyIDInBodyIgnored(t *testing.T) {
-	truncate(t)
-	srv := newServer(t)
-
-	// Caller tries to inject a different company_id in the body. Header wins.
-	body := map[string]any{
-		"key": "tier", "name": "n", "type": "string", "required": true,
-		"company_id": "globex", // unknown field; ignored by decoder
-		"companyId":  "globex",
-	}
-	resp := doRequest(t, srv, http.MethodPost, "/variables", "acme", body)
-	require.Equal(t, http.StatusCreated, resp.StatusCode)
-
-	// Confirm the row is owned by acme, not globex.
-	listResp := doRequest(t, srv, http.MethodGet, "/variables", "acme", nil)
-	out := decodeJSON(t, listResp)
-	assert.Len(t, out["variables"], 1)
-
-	listResp = doRequest(t, srv, http.MethodGet, "/variables", "globex", nil)
-	out = decodeJSON(t, listResp)
-	assert.Len(t, out["variables"], 0)
 }
 
 // ─── get ────────────────────────────────────────────────────────────────────
@@ -317,6 +315,8 @@ func TestCreateVariable_CompanyIDInBodyIgnored(t *testing.T) {
 func TestGetVariable_RoundTrip(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_get_def")
+
 	body := map[string]any{
 		"key": "tier", "name": "Customer Tier", "type": "string",
 		"required": true, "isEnum": true,
@@ -325,18 +325,17 @@ func TestGetVariable_RoundTrip(t *testing.T) {
 			{"key": "Standard tier", "value": "standard"},
 		},
 	}
-	createResp := doRequest(t, srv, http.MethodPost, "/variables", "acme", body)
+	createResp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
 	require.Equal(t, http.StatusCreated, createResp.StatusCode)
 	id := decodeJSON(t, createResp)["id"].(string)
 
-	getResp := doRequest(t, srv, http.MethodGet, "/variables/"+id, "acme", nil)
+	getResp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID+"/variables/"+id, "", nil)
 	require.Equal(t, http.StatusOK, getResp.StatusCode)
 	out := decodeJSON(t, getResp)
 	assert.Equal(t, "tier", out["key"])
 	assert.Equal(t, true, out["isEnum"])
 	opts := out["options"].([]any)
 	require.Len(t, opts, 2)
-	// Options are returned in sort_order — same as insertion order.
 	first := opts[0].(map[string]any)
 	assert.Equal(t, "Premium tier", first["key"])
 	assert.Equal(t, "premium", first["value"])
@@ -345,29 +344,33 @@ func TestGetVariable_RoundTrip(t *testing.T) {
 func TestGetVariable_NotFound(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
-	resp := doRequest(t, srv, http.MethodGet, "/variables/00000000-0000-0000-0000-000000000000", "acme", nil)
+	defID := newVarsDefinition(t, srv, "vars_notfound_def")
+	resp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID+"/variables/00000000-0000-0000-0000-000000000000", "", nil)
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
 func TestGetVariable_MalformedUUIDReturns404(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
-	resp := doRequest(t, srv, http.MethodGet, "/variables/not-a-uuid", "acme", nil)
-	// Match the rule in handler: malformed UUID is indistinguishable from
-	// "row not found" to the caller (no existence leak).
+	defID := newVarsDefinition(t, srv, "vars_malformed_def")
+	resp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID+"/variables/not-a-uuid", "", nil)
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
-func TestGetVariable_CrossCompanyReturns404(t *testing.T) {
+func TestGetVariable_WrongDefinitionReturns404(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+
+	defID1 := newVarsDefinition(t, srv, "vars_cross_def1")
+	defID2 := newVarsDefinition(t, srv, "vars_cross_def2")
+
 	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
-	createResp := doRequest(t, srv, http.MethodPost, "/variables", "acme", body)
+	createResp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID1+"/variables", "", body)
 	require.Equal(t, http.StatusCreated, createResp.StatusCode)
 	id := decodeJSON(t, createResp)["id"].(string)
 
-	// globex tries to read acme's variable by ID — must be 404, not 403.
-	resp := doRequest(t, srv, http.MethodGet, "/variables/"+id, "globex", nil)
+	// Try to read defID1's variable through defID2's namespace — must be 404.
+	resp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID2+"/variables/"+id, "", nil)
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
@@ -376,13 +379,15 @@ func TestGetVariable_CrossCompanyReturns404(t *testing.T) {
 func TestUpdateVariable_NameOnly(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_upd_name_def")
+
 	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
-	id := createAndID(t, srv, "acme", body)
+	id := createAndID(t, srv, defID, body)
 
 	updateBody := map[string]any{
 		"name": "Renamed Tier", "required": true, "isEnum": false,
 	}
-	resp := doRequest(t, srv, http.MethodPut, "/variables/"+id, "acme", updateBody)
+	resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/variables/"+id, "", updateBody)
 	require.Equal(t, http.StatusOK, resp.StatusCode, "body=%s", readBody(t, resp))
 	out := decodeJSON(t, resp)
 	assert.Equal(t, "tier", out["key"])    // key unchanged
@@ -393,6 +398,8 @@ func TestUpdateVariable_NameOnly(t *testing.T) {
 func TestUpdateVariable_OptionsReplaceWholesale(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_upd_opts_def")
+
 	body := map[string]any{
 		"key": "tier", "name": "n", "type": "string", "required": true, "isEnum": true,
 		"options": []map[string]any{
@@ -400,7 +407,7 @@ func TestUpdateVariable_OptionsReplaceWholesale(t *testing.T) {
 			{"key": "B", "value": "b"},
 		},
 	}
-	id := createAndID(t, srv, "acme", body)
+	id := createAndID(t, srv, defID, body)
 
 	updateBody := map[string]any{
 		"name": "n", "required": true, "isEnum": true,
@@ -409,7 +416,7 @@ func TestUpdateVariable_OptionsReplaceWholesale(t *testing.T) {
 			{"key": "C", "value": "c"},
 		},
 	}
-	resp := doRequest(t, srv, http.MethodPut, "/variables/"+id, "acme", updateBody)
+	resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/variables/"+id, "", updateBody)
 	require.Equal(t, http.StatusOK, resp.StatusCode, "body=%s", readBody(t, resp))
 	out := decodeJSON(t, resp)
 	opts := out["options"].([]any)
@@ -421,11 +428,13 @@ func TestUpdateVariable_OptionsReplaceWholesale(t *testing.T) {
 func TestUpdateVariable_ImmutableKey(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_immkey_def")
+
 	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
-	id := createAndID(t, srv, "acme", body)
+	id := createAndID(t, srv, defID, body)
 
 	updateBody := map[string]any{"key": "tier_v2", "name": "n", "type": "string"}
-	resp := doRequest(t, srv, http.MethodPut, "/variables/"+id, "acme", updateBody)
+	resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/variables/"+id, "", updateBody)
 	require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 	out := decodeJSON(t, resp)
 	inner := out["error"].(map[string]any)
@@ -437,11 +446,13 @@ func TestUpdateVariable_ImmutableKey(t *testing.T) {
 func TestUpdateVariable_ImmutableType(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_immtype_def")
+
 	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
-	id := createAndID(t, srv, "acme", body)
+	id := createAndID(t, srv, defID, body)
 
 	updateBody := map[string]any{"name": "n", "type": "float"}
-	resp := doRequest(t, srv, http.MethodPut, "/variables/"+id, "acme", updateBody)
+	resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/variables/"+id, "", updateBody)
 	require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 	out := decodeJSON(t, resp)
 	inner := out["error"].(map[string]any)
@@ -449,14 +460,19 @@ func TestUpdateVariable_ImmutableType(t *testing.T) {
 	assert.True(t, containsAPIErrorCode(errs, "IMMUTABLE_FIELD"))
 }
 
-func TestUpdateVariable_CrossCompanyReturns404(t *testing.T) {
+func TestUpdateVariable_WrongDefinitionReturns404(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
-	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
-	id := createAndID(t, srv, "acme", body)
 
+	defID1 := newVarsDefinition(t, srv, "vars_upd_cross_def1")
+	defID2 := newVarsDefinition(t, srv, "vars_upd_cross_def2")
+
+	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
+	id := createAndID(t, srv, defID1, body)
+
+	// Try to update defID1's variable through defID2's namespace.
 	updateBody := map[string]any{"name": "intruder"}
-	resp := doRequest(t, srv, http.MethodPut, "/variables/"+id, "globex", updateBody)
+	resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID2+"/variables/"+id, "", updateBody)
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
@@ -465,67 +481,46 @@ func TestUpdateVariable_CrossCompanyReturns404(t *testing.T) {
 func TestDeleteVariable_Unreferenced(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
-	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
-	id := createAndID(t, srv, "acme", body)
+	defID := newVarsDefinition(t, srv, "vars_del_def")
 
-	resp := doRequest(t, srv, http.MethodDelete, "/variables/"+id, "acme", nil)
+	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
+	id := createAndID(t, srv, defID, body)
+
+	resp := doRequest(t, srv, http.MethodDelete, "/definitions/"+defID+"/variables/"+id, "", nil)
 	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 
 	// Second GET → 404.
-	getResp := doRequest(t, srv, http.MethodGet, "/variables/"+id, "acme", nil)
+	getResp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID+"/variables/"+id, "", nil)
 	assert.Equal(t, http.StatusNotFound, getResp.StatusCode)
 }
 
-func TestDeleteVariable_ReReateAfterDelete(t *testing.T) {
+func TestDeleteVariable_RecreateAfterDelete(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_recreate_def")
+
 	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
-	id := createAndID(t, srv, "acme", body)
-	resp := doRequest(t, srv, http.MethodDelete, "/variables/"+id, "acme", nil)
+	id := createAndID(t, srv, defID, body)
+
+	resp := doRequest(t, srv, http.MethodDelete, "/definitions/"+defID+"/variables/"+id, "", nil)
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 
-	// Recreate with the same key — should work (no soft-delete).
-	resp = doRequest(t, srv, http.MethodPost, "/variables", "acme", body)
+	// Recreate with same key — should work (no soft-delete).
+	resp = doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
 	assert.Equal(t, http.StatusCreated, resp.StatusCode)
 }
 
-func TestDeleteVariable_InUseReturnsConflict(t *testing.T) {
+func TestDeleteVariable_WrongDefinitionReturns404(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+
+	defID1 := newVarsDefinition(t, srv, "vars_del_cross_def1")
+	defID2 := newVarsDefinition(t, srv, "vars_del_cross_def2")
+
 	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
-	id := createAndID(t, srv, "acme", body)
+	id := createAndID(t, srv, defID1, body)
 
-	// Stage a definition_variable row that references the variable. Requires
-	// an existing definition + definition_version row to satisfy FK chain.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	withTx(t, func(tx pgx.Tx) {
-		var defID pgtype.UUID
-		require.NoError(t, tx.QueryRow(ctx, `INSERT INTO definition (company_id, key, name) VALUES ($1, $2, $3) RETURNING id`,
-			"acme", "ref_def", "Referencing Def").Scan(&defID))
-		var verID pgtype.UUID
-		require.NoError(t, tx.QueryRow(ctx, `INSERT INTO definition_version (definition_id, version, status, rule_tree, referenced_vars) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-			defID, 1, "draft", []byte(`{}`), []string{"tier"}).Scan(&verID))
-		var varUUID pgtype.UUID
-		require.NoError(t, varUUID.Scan(id))
-		_, err := tx.Exec(ctx, `INSERT INTO definition_variable (version_id, variable_id) VALUES ($1, $2)`, verID, varUUID)
-		require.NoError(t, err)
-	})
-
-	resp := doRequest(t, srv, http.MethodDelete, "/variables/"+id, "acme", nil)
-	assert.Equal(t, http.StatusConflict, resp.StatusCode)
-	out := decodeJSON(t, resp)
-	inner := out["error"].(map[string]any)
-	assert.Equal(t, "IN_USE", inner["code"])
-}
-
-func TestDeleteVariable_CrossCompanyReturns404(t *testing.T) {
-	truncate(t)
-	srv := newServer(t)
-	body := map[string]any{"key": "tier", "name": "n", "type": "string", "required": true}
-	id := createAndID(t, srv, "acme", body)
-
-	resp := doRequest(t, srv, http.MethodDelete, "/variables/"+id, "globex", nil)
+	resp := doRequest(t, srv, http.MethodDelete, "/definitions/"+defID2+"/variables/"+id, "", nil)
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
@@ -534,7 +529,9 @@ func TestDeleteVariable_CrossCompanyReturns404(t *testing.T) {
 func TestList_EmptyReturnsEmptyArrayNotNull(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
-	resp := doRequest(t, srv, http.MethodGet, "/variables", "acme", nil)
+	defID := newVarsDefinition(t, srv, "vars_empty_def")
+
+	resp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID+"/variables", "", nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	raw := readBody(t, resp)
 	// Encoded with [] not null even when zero rows exist.
@@ -544,6 +541,8 @@ func TestList_EmptyReturnsEmptyArrayNotNull(t *testing.T) {
 func TestCreateVariable_UnicodeNameAndOptions(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_unicode_def")
+
 	body := map[string]any{
 		"key": "tier_unicode", "name": "客户等级 — 😀", "type": "string",
 		"required": true, "isEnum": true,
@@ -552,11 +551,11 @@ func TestCreateVariable_UnicodeNameAndOptions(t *testing.T) {
 			{"key": "shîr", "value": "argent"},
 		},
 	}
-	resp := doRequest(t, srv, http.MethodPost, "/variables", "acme", body)
+	resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	id := decodeJSON(t, resp)["id"].(string)
 
-	getResp := doRequest(t, srv, http.MethodGet, "/variables/"+id, "acme", nil)
+	getResp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID+"/variables/"+id, "", nil)
 	out := decodeJSON(t, getResp)
 	assert.Equal(t, "客户等级 — 😀", out["name"])
 	opts := out["options"].([]any)
@@ -567,6 +566,8 @@ func TestCreateVariable_UnicodeNameAndOptions(t *testing.T) {
 func TestCreateVariable_WhitespacePreservedInValues(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_ws_def")
+
 	body := map[string]any{
 		"key": "padded", "name": "Padded", "type": "string",
 		"required": true, "isEnum": true,
@@ -574,11 +575,11 @@ func TestCreateVariable_WhitespacePreservedInValues(t *testing.T) {
 			{"key": "Padded label", "value": "  padded value  "},
 		},
 	}
-	resp := doRequest(t, srv, http.MethodPost, "/variables", "acme", body)
+	resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	id := decodeJSON(t, resp)["id"].(string)
 
-	getResp := doRequest(t, srv, http.MethodGet, "/variables/"+id, "acme", nil)
+	getResp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID+"/variables/"+id, "", nil)
 	out := decodeJSON(t, getResp)
 	opts := out["options"].([]any)
 	assert.Equal(t, "  padded value  ", opts[0].(map[string]any)["value"])
@@ -587,6 +588,7 @@ func TestCreateVariable_WhitespacePreservedInValues(t *testing.T) {
 func TestCreateVariable_500OptionEnumRoundTrip(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_500opt_def")
 
 	opts := make([]map[string]any, 500)
 	for i := range opts {
@@ -599,15 +601,14 @@ func TestCreateVariable_500OptionEnumRoundTrip(t *testing.T) {
 		"key": "big_enum", "name": "Big Enum", "type": "string",
 		"required": true, "isEnum": true, "options": opts,
 	}
-	resp := doRequest(t, srv, http.MethodPost, "/variables", "acme", body)
+	resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
 	require.Equal(t, http.StatusCreated, resp.StatusCode, "body=%s", readBody(t, resp))
 	id := decodeJSON(t, resp)["id"].(string)
 
-	getResp := doRequest(t, srv, http.MethodGet, "/variables/"+id, "acme", nil)
+	getResp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID+"/variables/"+id, "", nil)
 	out := decodeJSON(t, getResp)
 	got := out["options"].([]any)
 	require.Len(t, got, 500)
-	// Sort order should be insertion order.
 	for i, item := range got {
 		m := item.(map[string]any)
 		assert.Equal(t, fmt.Sprintf("opt_%03d", i), m["key"])
@@ -617,24 +618,21 @@ func TestCreateVariable_500OptionEnumRoundTrip(t *testing.T) {
 func TestCreateVariable_DefaultExplicitNullDistinctFromOmitted(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_defnull_def")
 
 	// Default omitted.
-	omittedID := createAndID(t, srv, "acme", map[string]any{
+	omittedID := createAndID(t, srv, defID, map[string]any{
 		"key": "no_default", "name": "n", "type": "float", "required": false,
 	})
 
 	// Default explicit null.
 	rawBody := []byte(`{"key":"null_default","name":"n","type":"float","required":false,"default":null}`)
-	resp := doRequest(t, srv, http.MethodPost, "/variables", "acme", rawBody)
+	resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", rawBody)
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	nullID := decodeJSON(t, resp)["id"].(string)
 
-	// Both end up with default = JSON null in storage (per handler comment),
-	// and the response renders as JSON null. The distinction matters at the
-	// validator/DTO level (the test above proves it); end-to-end both serialise
-	// the same way because the resolver treats them identically.
 	for _, id := range []string{omittedID, nullID} {
-		resp := doRequest(t, srv, http.MethodGet, "/variables/"+id, "acme", nil)
+		resp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID+"/variables/"+id, "", nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		raw := readBody(t, resp)
 		assert.Contains(t, raw, `"default":null`)
@@ -644,6 +642,7 @@ func TestCreateVariable_DefaultExplicitNullDistinctFromOmitted(t *testing.T) {
 func TestCreateVariable_ConcurrentSameKeyOneWinsOthersConflict(t *testing.T) {
 	truncate(t)
 	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "vars_concurrent_def")
 
 	body := map[string]any{"key": "racy", "name": "n", "type": "string", "required": true}
 
@@ -654,7 +653,7 @@ func TestCreateVariable_ConcurrentSameKeyOneWinsOthersConflict(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			resp := doRequest(t, srv, http.MethodPost, "/variables", "acme", body)
+			resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
 			results[idx] = resp.StatusCode
 		}(i)
 	}
@@ -676,33 +675,266 @@ func TestCreateVariable_ConcurrentSameKeyOneWinsOthersConflict(t *testing.T) {
 	assert.Equal(t, 0, other, "no unexpected statuses")
 
 	// And exactly one row landed.
-	listResp := doRequest(t, srv, http.MethodGet, "/variables", "acme", nil)
+	listResp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID+"/variables", "", nil)
 	out := decodeJSON(t, listResp)
 	assert.Len(t, out["variables"], 1)
 }
 
-// ─── helpers ────────────────────────────────────────────────────────────────
+// ─── R1: description + elements round-trips ────────────────────────────────
 
-func createAndID(t *testing.T, srv *httptest.Server, company string, body any) string {
-	t.Helper()
-	resp := doRequest(t, srv, http.MethodPost, "/variables", company, body)
-	require.Equal(t, http.StatusCreated, resp.StatusCode, "body=%s", readBody(t, resp))
-	return decodeJSON(t, resp)["id"].(string)
-}
+func TestVariable_Description_RoundTrip(t *testing.T) {
+	truncate(t)
+	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "var_desc_rt_def")
 
-func readBody(_ *testing.T, resp apiResponse) string {
-	return resp.bodyString()
-}
-
-func containsAPIErrorCode(errs []any, code string) bool {
-	for _, e := range errs {
-		m, ok := e.(map[string]any)
-		if !ok {
-			continue
+	t.Run("create with description, then get returns it", func(t *testing.T) {
+		body := map[string]any{
+			"key":         "tier",
+			"name":        "Tier",
+			"description": "The customer tier for pricing.",
+			"type":        "string",
+			"required":    true,
 		}
-		if m["code"] == code {
-			return true
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
+		require.Equal(t, http.StatusCreated, resp.StatusCode, "body=%s", readBody(t, resp))
+		d := decodeJSON(t, resp)
+		assert.Equal(t, "The customer tier for pricing.", d["description"])
+		id := d["id"].(string)
+
+		getResp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID+"/variables/"+id, "", nil)
+		got := decodeJSON(t, getResp)
+		assert.Equal(t, "The customer tier for pricing.", got["description"])
+	})
+
+	t.Run("create without description defaults to empty string", func(t *testing.T) {
+		body := map[string]any{
+			"key":      "rate",
+			"name":     "Rate",
+			"type":     "float",
+			"required": true,
 		}
-	}
-	return false
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
+		require.Equal(t, http.StatusCreated, resp.StatusCode)
+		d := decodeJSON(t, resp)
+		assert.Equal(t, "", d["description"])
+	})
+
+	t.Run("update can change description", func(t *testing.T) {
+		body := map[string]any{
+			"key":         "status",
+			"name":        "Status",
+			"description": "Original.",
+			"type":        "string",
+			"required":    true,
+		}
+		id := createAndID(t, srv, defID, body)
+
+		updateBody := map[string]any{
+			"name":        "Status",
+			"description": "Updated description.",
+			"required":    true,
+			"isEnum":      false,
+		}
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/variables/"+id, "", updateBody)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "body=%s", readBody(t, resp))
+		got := decodeJSON(t, resp)
+		assert.Equal(t, "Updated description.", got["description"])
+	})
+
+	t.Run("list returns description for all variables", func(t *testing.T) {
+		defID2 := newVarsDefinition(t, srv, "var_desc_list_def")
+		body1 := map[string]any{
+			"key":         "alpha",
+			"name":        "Alpha",
+			"description": "Alpha desc.",
+			"type":        "string",
+			"required":    true,
+		}
+		createAndID(t, srv, defID2, body1)
+
+		listResp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID2+"/variables", "", nil)
+		require.Equal(t, http.StatusOK, listResp.StatusCode)
+		out := decodeJSON(t, listResp)
+		vars, _ := out["variables"].([]any)
+		require.Len(t, vars, 1)
+		m := vars[0].(map[string]any)
+		assert.Equal(t, "Alpha desc.", m["description"])
+	})
 }
+
+func TestVariable_Elements_RoundTrip(t *testing.T) {
+	truncate(t)
+	srv := newServer(t)
+	defID := newVarsDefinition(t, srv, "var_elem_rt_def")
+
+	t.Run("create array_string with elements, then get returns them", func(t *testing.T) {
+		body := map[string]any{
+			"key":      "perils",
+			"name":     "Perils",
+			"type":     "array_string",
+			"required": true,
+			"elements": []string{"flood", "fire", "wind"},
+		}
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
+		require.Equal(t, http.StatusCreated, resp.StatusCode, "body=%s", readBody(t, resp))
+		d := decodeJSON(t, resp)
+		elems, _ := d["elements"].([]any)
+		require.Len(t, elems, 3)
+		assert.Equal(t, "flood", elems[0])
+		assert.Equal(t, "fire", elems[1])
+		assert.Equal(t, "wind", elems[2])
+		id := d["id"].(string)
+
+		getResp := doRequest(t, srv, http.MethodGet, "/definitions/"+defID+"/variables/"+id, "", nil)
+		got := decodeJSON(t, getResp)
+		gotElems, _ := got["elements"].([]any)
+		require.Len(t, gotElems, 3)
+		assert.Equal(t, "flood", gotElems[0])
+	})
+
+	t.Run("array_string without elements → 422 MISSING_ELEMENTS", func(t *testing.T) {
+		body := map[string]any{
+			"key":      "perils2",
+			"name":     "Perils2",
+			"type":     "array_string",
+			"required": true,
+		}
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+		out := decodeJSON(t, resp)
+		inner := out["error"].(map[string]any)
+		assert.Equal(t, "VALIDATION_FAILED", inner["code"])
+		errs := inner["errors"].([]any)
+		assert.True(t, containsAPIErrorCode(errs, "MISSING_ELEMENTS"), "errors=%v", errs)
+	})
+
+	t.Run("array_string with empty elements → 422 MISSING_ELEMENTS", func(t *testing.T) {
+		body := map[string]any{
+			"key":      "perils3",
+			"name":     "Perils3",
+			"type":     "array_string",
+			"required": true,
+			"elements": []string{},
+		}
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+		out := decodeJSON(t, resp)
+		inner := out["error"].(map[string]any)
+		errs := inner["errors"].([]any)
+		assert.True(t, containsAPIErrorCode(errs, "MISSING_ELEMENTS"), "errors=%v", errs)
+	})
+
+	t.Run("non-array_string with elements → 422 ELEMENTS_NOT_ALLOWED", func(t *testing.T) {
+		body := map[string]any{
+			"key":      "badelem",
+			"name":     "BadElem",
+			"type":     "string",
+			"required": true,
+			"elements": []string{"a", "b"},
+		}
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+		out := decodeJSON(t, resp)
+		inner := out["error"].(map[string]any)
+		errs := inner["errors"].([]any)
+		assert.True(t, containsAPIErrorCode(errs, "ELEMENTS_NOT_ALLOWED"), "errors=%v", errs)
+	})
+
+	t.Run("duplicate element → 422 DUPLICATE_ELEMENT", func(t *testing.T) {
+		body := map[string]any{
+			"key":      "dup_elem",
+			"name":     "DupElem",
+			"type":     "array_string",
+			"required": true,
+			"elements": []string{"flood", "flood"},
+		}
+		resp := doRequest(t, srv, http.MethodPost, "/definitions/"+defID+"/variables", "", body)
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+		out := decodeJSON(t, resp)
+		inner := out["error"].(map[string]any)
+		errs := inner["errors"].([]any)
+		assert.True(t, containsAPIErrorCode(errs, "DUPLICATE_ELEMENT"), "errors=%v", errs)
+	})
+
+	t.Run("update can change elements for array_string", func(t *testing.T) {
+		createBody := map[string]any{
+			"key":      "updatable_perils",
+			"name":     "Updatable Perils",
+			"type":     "array_string",
+			"required": true,
+			"elements": []string{"flood", "fire"},
+		}
+		id := createAndID(t, srv, defID, createBody)
+
+		updateBody := map[string]any{
+			"name":     "Updatable Perils",
+			"required": true,
+			"isEnum":   false,
+			"elements": []string{"flood", "fire", "wind"},
+		}
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/variables/"+id, "", updateBody)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "body=%s", readBody(t, resp))
+		got := decodeJSON(t, resp)
+		gotElems, _ := got["elements"].([]any)
+		require.Len(t, gotElems, 3)
+		assert.Equal(t, "wind", gotElems[2])
+	})
+
+	t.Run("update array_string with duplicate element → 422", func(t *testing.T) {
+		createBody := map[string]any{
+			"key":      "dup_upd_perils",
+			"name":     "Dup Upd",
+			"type":     "array_string",
+			"required": true,
+			"elements": []string{"flood"},
+		}
+		id := createAndID(t, srv, defID, createBody)
+
+		updateBody := map[string]any{
+			"name":     "Dup Upd",
+			"required": true,
+			"isEnum":   false,
+			"elements": []string{"flood", "flood"},
+		}
+		resp := doRequest(t, srv, http.MethodPut, "/definitions/"+defID+"/variables/"+id, "", updateBody)
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+		out := decodeJSON(t, resp)
+		inner := out["error"].(map[string]any)
+		errs := inner["errors"].([]any)
+		assert.True(t, containsAPIErrorCode(errs, "DUPLICATE_ELEMENT"), "errors=%v", errs)
+	})
+}
+
+// TestVariable_IntegrationDetail_NewFields verifies that the Integration API
+// detail endpoint returns description and elements for each variable.
+func TestVariable_IntegrationDetail_NewFields(t *testing.T) {
+	truncate(t)
+	cfgSrv := newServer(t)
+	intSrv := newIntegrationServer(t)
+
+	defID := createDefinitionWithMeta(t, cfgSrv, "detail_vars_rule", "Detail Vars", "rule desc", "corp")
+	createAndID(t, cfgSrv, defID, map[string]any{
+		"key":         "perils",
+		"name":        "Perils",
+		"description": "List of covered perils.",
+		"type":        "array_string",
+		"required":    true,
+		"elements":    []string{"flood", "fire"},
+	})
+	saveAndPublishDraft(t, cfgSrv, "", defID, simpleFormulaTree("1"), nil)
+
+	resp := doRequest(t, intSrv, http.MethodGet, "/rules/detail_vars_rule", "", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	d := decodeJSON(t, resp)
+	vars, _ := d["variables"].([]any)
+	require.Len(t, vars, 1)
+	v := vars[0].(map[string]any)
+	assert.Equal(t, "List of covered perils.", v["description"])
+	elems, _ := v["elements"].([]any)
+	require.Len(t, elems, 2)
+	assert.Equal(t, "flood", elems[0])
+	assert.Equal(t, "fire", elems[1])
+}
+
+// suppress unused import warning from fmt
+var _ = fmt.Sprintf

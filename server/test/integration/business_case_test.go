@@ -4,8 +4,8 @@
 // HTTP layer (Config API + Integration API).
 //
 // Each sub-test follows:
-//  1. Create variables via POST /variables (company "acme")
-//  2. Create a definition via POST /definitions
+//  1. Create a definition via POST /definitions
+//  2. Create variables via POST /definitions/{id}/variables
 //  3. Save draft via PUT /definitions/{id}/draft
 //  4. Publish via POST /definitions/{id}/publish
 //  5. Evaluate via POST /integration/rules/{key}/evaluate
@@ -33,19 +33,20 @@ func TestBusinessCase1_VehicleInsurance(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
 
-	// Create variables.
-	sumInsuredID := createVariable(t, cfgSrv, company, map[string]any{
+	defID := createDefinition(t, cfgSrv, "", "vehicle_insurance", "Vehicle Insurance")
+
+	// Create variables under the definition.
+	sumInsuredID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "sum_insured", "name": "Sum Insured", "type": "float", "required": true,
 	})
-	vehicleAgeID := createVariable(t, cfgSrv, company, map[string]any{
+	vehicleAgeID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "vehicle_age", "name": "Vehicle Age", "type": "float", "required": true,
 	})
-	claimsCountID := createVariable(t, cfgSrv, company, map[string]any{
+	claimsCountID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "claims_count", "name": "Claims Count", "type": "float", "required": true,
 	})
-	coverageTypeID := createVariable(t, cfgSrv, company, map[string]any{
+	coverageTypeID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "coverage_type", "name": "Coverage Type", "type": "string", "required": true,
 		"isEnum": true,
 		"options": []map[string]any{
@@ -53,7 +54,7 @@ func TestBusinessCase1_VehicleInsurance(t *testing.T) {
 			{"key": "Third Party Only", "value": "third_party"},
 		},
 	})
-	regionID := createVariable(t, cfgSrv, company, map[string]any{
+	regionID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "region", "name": "Region", "type": "float", "required": true,
 		"isEnum": true,
 		"options": []map[string]any{
@@ -62,8 +63,9 @@ func TestBusinessCase1_VehicleInsurance(t *testing.T) {
 			{"key": "Rural / Low Risk", "value": 100},
 		},
 	})
-	addonsID := createVariable(t, cfgSrv, company, map[string]any{
+	addonsID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "addons", "name": "Addons", "type": "array_string", "required": false,
+		"elements": []string{"flood", "roadside"},
 	})
 	varIDs := []string{sumInsuredID, vehicleAgeID, claimsCountID, coverageTypeID, regionID, addonsID}
 
@@ -138,8 +140,7 @@ func TestBusinessCase1_VehicleInsurance(t *testing.T) {
 		},
 	}
 
-	defID := createDefinition(t, cfgSrv, company, "vehicle_insurance", "Vehicle Insurance")
-	saveAndPublishDraft(t, cfgSrv, company, defID, ruleTree, varIDs)
+	saveAndPublishDraft(t, cfgSrv, "", defID, ruleTree, varIDs)
 
 	tests := []struct {
 		name     string
@@ -191,7 +192,7 @@ func TestBusinessCase1_VehicleInsurance(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := doRequest(t, intSrv, http.MethodPost, "/rules/vehicle_insurance/evaluate",
-				company, map[string]any{"variables": tc.vars})
+				"", map[string]any{"variables": tc.vars})
 			require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
 			var er map[string]any
 			require.NoError(t, json.Unmarshal(resp.Body, &er))
@@ -206,15 +207,16 @@ func TestBusinessCase2_HealthLifeInsurance(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
 
-	ageID := createVariable(t, cfgSrv, company, map[string]any{
+	defID := createDefinition(t, cfgSrv, "", "health_insurance", "Health Insurance")
+
+	ageID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "age", "name": "Age", "type": "float", "required": true,
 	})
-	sumAssuredID := createVariable(t, cfgSrv, company, map[string]any{
+	sumAssuredID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "sum_assured", "name": "Sum Assured", "type": "float", "required": true,
 	})
-	planTypeID := createVariable(t, cfgSrv, company, map[string]any{
+	planTypeID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "plan_type", "name": "Plan Type", "type": "string", "required": true,
 		"isEnum": true,
 		"options": []map[string]any{
@@ -223,7 +225,7 @@ func TestBusinessCase2_HealthLifeInsurance(t *testing.T) {
 			{"key": "Health + Life", "value": "combined"},
 		},
 	})
-	smokerID := createVariable(t, cfgSrv, company, map[string]any{
+	smokerID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "smoker", "name": "Smoker", "type": "float", "required": false,
 		"isEnum": true, "default": 100,
 		"options": []map[string]any{
@@ -231,8 +233,9 @@ func TestBusinessCase2_HealthLifeInsurance(t *testing.T) {
 			{"key": "Smoker", "value": 150},
 		},
 	})
-	preExistingID := createVariable(t, cfgSrv, company, map[string]any{
+	preExistingID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "pre_existing", "name": "Pre Existing", "type": "array_string", "required": false,
+		"elements": []string{"diabetes", "hypertension", "none"},
 	})
 	varIDs := []string{ageID, sumAssuredID, planTypeID, smokerID, preExistingID}
 
@@ -373,8 +376,7 @@ func TestBusinessCase2_HealthLifeInsurance(t *testing.T) {
 		},
 	}
 
-	defID := createDefinition(t, cfgSrv, company, "health_insurance", "Health Insurance")
-	saveAndPublishDraft(t, cfgSrv, company, defID, ruleTree, varIDs)
+	saveAndPublishDraft(t, cfgSrv, "", defID, ruleTree, varIDs)
 
 	tests := []struct {
 		name     string
@@ -411,7 +413,7 @@ func TestBusinessCase2_HealthLifeInsurance(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := doRequest(t, intSrv, http.MethodPost, "/rules/health_insurance/evaluate",
-				company, map[string]any{"variables": tc.vars})
+				"", map[string]any{"variables": tc.vars})
 			require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
 			var er map[string]any
 			require.NoError(t, json.Unmarshal(resp.Body, &er))
@@ -426,15 +428,16 @@ func TestBusinessCase3_DiscountQuotation(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
 
-	listPriceID := createVariable(t, cfgSrv, company, map[string]any{
+	defID := createDefinition(t, cfgSrv, "", "discount_quotation", "Discount Quotation")
+
+	listPriceID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "list_price", "name": "List Price", "type": "float", "required": true,
 	})
-	quantityID := createVariable(t, cfgSrv, company, map[string]any{
+	quantityID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "quantity", "name": "Quantity", "type": "float", "required": true,
 	})
-	customerSegmentID := createVariable(t, cfgSrv, company, map[string]any{
+	customerSegmentID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "customer_segment", "name": "Customer Segment", "type": "string", "required": true,
 		"isEnum": true,
 		"options": []map[string]any{
@@ -443,7 +446,7 @@ func TestBusinessCase3_DiscountQuotation(t *testing.T) {
 			{"key": "Enterprise", "value": "enterprise"},
 		},
 	})
-	promoCodeID := createVariable(t, cfgSrv, company, map[string]any{
+	promoCodeID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "promo_code", "name": "Promo Code", "type": "float", "required": false,
 		"isEnum": true, "default": 0,
 		"options": []map[string]any{
@@ -519,8 +522,7 @@ func TestBusinessCase3_DiscountQuotation(t *testing.T) {
 		},
 	}
 
-	defID := createDefinition(t, cfgSrv, company, "discount_quotation", "Discount Quotation")
-	saveAndPublishDraft(t, cfgSrv, company, defID, ruleTree, varIDs)
+	saveAndPublishDraft(t, cfgSrv, "", defID, ruleTree, varIDs)
 
 	tests := []struct {
 		name     string
@@ -552,7 +554,7 @@ func TestBusinessCase3_DiscountQuotation(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := doRequest(t, intSrv, http.MethodPost, "/rules/discount_quotation/evaluate",
-				company, map[string]any{"variables": tc.vars})
+				"", map[string]any{"variables": tc.vars})
 			require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
 			var er map[string]any
 			require.NoError(t, json.Unmarshal(resp.Body, &er))
@@ -567,18 +569,19 @@ func TestBusinessCase4_MembershipCashback(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
 
-	annualSpendID := createVariable(t, cfgSrv, company, map[string]any{
+	defID := createDefinition(t, cfgSrv, "", "membership_cashback", "Membership Cashback")
+
+	annualSpendID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "annual_spend", "name": "Annual Spend", "type": "float", "required": true,
 	})
-	monthsActiveID := createVariable(t, cfgSrv, company, map[string]any{
+	monthsActiveID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "months_active", "name": "Months Active", "type": "float", "required": true,
 	})
-	purchaseAmountID := createVariable(t, cfgSrv, company, map[string]any{
+	purchaseAmountID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "purchase_amount", "name": "Purchase Amount", "type": "float", "required": true,
 	})
-	cardTypeID := createVariable(t, cfgSrv, company, map[string]any{
+	cardTypeID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "card_type", "name": "Card Type", "type": "string", "required": true,
 		"isEnum": true,
 		"options": []map[string]any{
@@ -587,7 +590,7 @@ func TestBusinessCase4_MembershipCashback(t *testing.T) {
 			{"key": "Infinite", "value": "infinite"},
 		},
 	})
-	loyaltyBonusID := createVariable(t, cfgSrv, company, map[string]any{
+	loyaltyBonusID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "loyalty_bonus", "name": "Loyalty Bonus", "type": "float", "required": false,
 		"isEnum": true, "default": 0,
 		"options": []map[string]any{
@@ -596,8 +599,9 @@ func TestBusinessCase4_MembershipCashback(t *testing.T) {
 			{"key": "Mega Sale (+0.50%)", "value": 50},
 		},
 	})
-	activeBenefitsID := createVariable(t, cfgSrv, company, map[string]any{
+	activeBenefitsID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "active_benefits", "name": "Active Benefits", "type": "array_string", "required": false,
+		"elements": []string{"lounge_access", "free_shipping", "concierge"},
 	})
 	varIDs := []string{annualSpendID, monthsActiveID, purchaseAmountID, cardTypeID, loyaltyBonusID, activeBenefitsID}
 
@@ -731,8 +735,7 @@ func TestBusinessCase4_MembershipCashback(t *testing.T) {
 		},
 	}
 
-	defID := createDefinition(t, cfgSrv, company, "membership_cashback", "Membership Cashback")
-	saveAndPublishDraft(t, cfgSrv, company, defID, ruleTree, varIDs)
+	saveAndPublishDraft(t, cfgSrv, "", defID, ruleTree, varIDs)
 
 	tests := []struct {
 		name     string
@@ -798,7 +801,7 @@ func TestBusinessCase4_MembershipCashback(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := doRequest(t, intSrv, http.MethodPost, "/rules/membership_cashback/evaluate",
-				company, map[string]any{"variables": tc.vars})
+				"", map[string]any{"variables": tc.vars})
 			require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
 			var er map[string]any
 			require.NoError(t, json.Unmarshal(resp.Body, &er))
@@ -809,25 +812,24 @@ func TestBusinessCase4_MembershipCashback(t *testing.T) {
 
 // ─── Cross-cutting checks ────────────────────────────────────────────────────
 
-func setupE1Rule(t *testing.T, cfgSrv *httptest.Server, intSrv *httptest.Server, company string) {
+func setupE1Rule(t *testing.T, cfgSrv *httptest.Server, _ *httptest.Server) {
 	t.Helper()
-	varAID := createVariable(t, cfgSrv, company, map[string]any{"key": "var_a", "name": "A", "type": "float", "required": true})
-	varBID := createVariable(t, cfgSrv, company, map[string]any{"key": "var_b", "name": "B", "type": "float", "required": true})
-	varCID := createVariable(t, cfgSrv, company, map[string]any{"key": "var_c", "name": "C", "type": "float", "required": true})
-	varDID := createVariable(t, cfgSrv, company, map[string]any{"key": "var_d", "name": "D", "type": "float", "required": true})
-	defID := createDefinition(t, cfgSrv, company, "e1_rule", "E1 Rule")
-	saveAndPublishDraft(t, cfgSrv, company, defID, simpleFormulaTree("({var_a} * {var_b} / ({var_c} - {var_d}))^2"), []string{varAID, varBID, varCID, varDID})
+	defID := createDefinition(t, cfgSrv, "", "e1_rule", "E1 Rule")
+	varAID := createVariableFor(t, cfgSrv, defID, map[string]any{"key": "var_a", "name": "A", "type": "float", "required": true})
+	varBID := createVariableFor(t, cfgSrv, defID, map[string]any{"key": "var_b", "name": "B", "type": "float", "required": true})
+	varCID := createVariableFor(t, cfgSrv, defID, map[string]any{"key": "var_c", "name": "C", "type": "float", "required": true})
+	varDID := createVariableFor(t, cfgSrv, defID, map[string]any{"key": "var_d", "name": "D", "type": "float", "required": true})
+	saveAndPublishDraft(t, cfgSrv, "", defID, simpleFormulaTree("({var_a} * {var_b} / ({var_c} - {var_d}))^2"), []string{varAID, varBID, varCID, varDID})
 }
 
 func TestBusinessCaseE1_ExponentDivision(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
-	setupE1Rule(t, cfgSrv, intSrv, company)
+	setupE1Rule(t, cfgSrv, intSrv)
 
 	resp := doRequest(t, intSrv, http.MethodPost, "/rules/e1_rule/evaluate",
-		company, map[string]any{
+		"", map[string]any{
 			"variables": map[string]any{"var_a": 2, "var_b": 6, "var_c": 5, "var_d": 2},
 		})
 	require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
@@ -840,11 +842,10 @@ func TestBusinessCaseE2_DivisionByZero(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
-	setupE1Rule(t, cfgSrv, intSrv, company)
+	setupE1Rule(t, cfgSrv, intSrv)
 
 	resp := doRequest(t, intSrv, http.MethodPost, "/rules/e1_rule/evaluate",
-		company, map[string]any{
+		"", map[string]any{
 			"variables": map[string]any{"var_a": 2, "var_b": 6, "var_c": 5, "var_d": 5},
 		})
 	require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode, "expected 422 for division by zero, body: %s", resp.bodyString())
@@ -860,12 +861,11 @@ func TestBusinessCaseE3_MissingRequiredVariable(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
-	setupE1Rule(t, cfgSrv, intSrv, company)
+	setupE1Rule(t, cfgSrv, intSrv)
 
 	// var_b is omitted.
 	resp := doRequest(t, intSrv, http.MethodPost, "/rules/e1_rule/evaluate",
-		company, map[string]any{
+		"", map[string]any{
 			"variables": map[string]any{"var_a": 2, "var_c": 5, "var_d": 2},
 		})
 	require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode, "expected 422 for missing var_b, body: %s", resp.bodyString())
@@ -880,12 +880,11 @@ func TestBusinessCaseE4a_StringEnumValueNotInSet(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
 
-	// Case 3 rule with customer_segment enum.
-	listPriceID := createVariable(t, cfgSrv, company, map[string]any{"key": "list_price", "name": "LP", "type": "float", "required": true})
-	quantityID := createVariable(t, cfgSrv, company, map[string]any{"key": "quantity", "name": "Qty", "type": "float", "required": true})
-	segID := createVariable(t, cfgSrv, company, map[string]any{
+	defID := createDefinition(t, cfgSrv, "", "e4a_rule", "E4a Rule")
+	listPriceID := createVariableFor(t, cfgSrv, defID, map[string]any{"key": "list_price", "name": "LP", "type": "float", "required": true})
+	quantityID := createVariableFor(t, cfgSrv, defID, map[string]any{"key": "quantity", "name": "Qty", "type": "float", "required": true})
+	segID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "customer_segment", "name": "Segment", "type": "string", "required": true,
 		"isEnum": true,
 		"options": []map[string]any{
@@ -894,17 +893,16 @@ func TestBusinessCaseE4a_StringEnumValueNotInSet(t *testing.T) {
 			{"key": "Enterprise", "value": "enterprise"},
 		},
 	})
-	promoID := createVariable(t, cfgSrv, company, map[string]any{
+	promoID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "promo_code", "name": "Promo", "type": "float", "required": false,
 		"isEnum": true, "default": 0,
 		"options": []map[string]any{{"key": "No promo", "value": 0}},
 	})
-	defID := createDefinition(t, cfgSrv, company, "e4a_rule", "E4a Rule")
-	saveAndPublishDraft(t, cfgSrv, company, defID, simpleFormulaTree("{list_price} * {quantity}"), []string{listPriceID, quantityID, segID, promoID})
+	saveAndPublishDraft(t, cfgSrv, "", defID, simpleFormulaTree("{list_price} * {quantity}"), []string{listPriceID, quantityID, segID, promoID})
 
 	// "vip" is not in the customer_segment enum.
 	resp := doRequest(t, intSrv, http.MethodPost, "/rules/e4a_rule/evaluate",
-		company, map[string]any{
+		"", map[string]any{
 			"variables": map[string]any{"list_price": 100, "quantity": 50, "customer_segment": "vip", "promo_code": 0},
 		})
 	require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode, "expected 422 for vip not in enum, body: %s", resp.bodyString())
@@ -919,13 +917,12 @@ func TestBusinessCaseE4b_FloatEnumValueNotInSet(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
 
-	// Case 1 region float enum.
-	sumInsuredID := createVariable(t, cfgSrv, company, map[string]any{"key": "sum_insured", "name": "Sum Insured", "type": "float", "required": true})
-	vehicleAgeID := createVariable(t, cfgSrv, company, map[string]any{"key": "vehicle_age", "name": "Vehicle Age", "type": "float", "required": true})
-	claimsCountID := createVariable(t, cfgSrv, company, map[string]any{"key": "claims_count", "name": "Claims Count", "type": "float", "required": true})
-	coverageTypeID := createVariable(t, cfgSrv, company, map[string]any{
+	defID := createDefinition(t, cfgSrv, "", "e4b_rule", "E4b Rule")
+	sumInsuredID := createVariableFor(t, cfgSrv, defID, map[string]any{"key": "sum_insured", "name": "Sum Insured", "type": "float", "required": true})
+	vehicleAgeID := createVariableFor(t, cfgSrv, defID, map[string]any{"key": "vehicle_age", "name": "Vehicle Age", "type": "float", "required": true})
+	claimsCountID := createVariableFor(t, cfgSrv, defID, map[string]any{"key": "claims_count", "name": "Claims Count", "type": "float", "required": true})
+	coverageTypeID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "coverage_type", "name": "Coverage Type", "type": "string", "required": true,
 		"isEnum": true,
 		"options": []map[string]any{
@@ -933,7 +930,7 @@ func TestBusinessCaseE4b_FloatEnumValueNotInSet(t *testing.T) {
 			{"key": "Third Party Only", "value": "third_party"},
 		},
 	})
-	regionID := createVariable(t, cfgSrv, company, map[string]any{
+	regionID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "region", "name": "Region", "type": "float", "required": true,
 		"isEnum": true,
 		"options": []map[string]any{
@@ -942,13 +939,15 @@ func TestBusinessCaseE4b_FloatEnumValueNotInSet(t *testing.T) {
 			{"key": "Rural / Low Risk", "value": 100},
 		},
 	})
-	addonsID := createVariable(t, cfgSrv, company, map[string]any{"key": "addons", "name": "Addons", "type": "array_string", "required": false})
-	defID := createDefinition(t, cfgSrv, company, "e4b_rule", "E4b Rule")
-	saveAndPublishDraft(t, cfgSrv, company, defID, simpleFormulaTree("{sum_insured} * {region}"), []string{sumInsuredID, vehicleAgeID, claimsCountID, coverageTypeID, regionID, addonsID})
+	addonsID := createVariableFor(t, cfgSrv, defID, map[string]any{
+		"key": "addons", "name": "Addons", "type": "array_string", "required": false,
+		"elements": []string{"flood", "roadside"},
+	})
+	saveAndPublishDraft(t, cfgSrv, "", defID, simpleFormulaTree("{sum_insured} * {region}"), []string{sumInsuredID, vehicleAgeID, claimsCountID, coverageTypeID, regionID, addonsID})
 
 	// region 125 is not in the float enum {130, 110, 100}.
 	resp := doRequest(t, intSrv, http.MethodPost, "/rules/e4b_rule/evaluate",
-		company, map[string]any{
+		"", map[string]any{
 			"variables": map[string]any{
 				"sum_insured": 200000, "vehicle_age": 3, "claims_count": 0,
 				"coverage_type": "comprehensive", "region": 125, "addons": []any{},
@@ -966,11 +965,14 @@ func TestBusinessCaseE5_InVsIs(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
-
-	benefitsID := createVariable(t, cfgSrv, company, map[string]any{"key": "active_benefits", "name": "Active Benefits", "type": "array_string", "required": false})
 
 	// E5a: IN rule — any-of
+	defInID := createDefinition(t, cfgSrv, "", "e5a_in_rule", "E5a IN Rule")
+	benefitsInID := createVariableFor(t, cfgSrv, defInID, map[string]any{
+		"key": "active_benefits", "name": "Active Benefits", "type": "array_string", "required": false,
+		"elements": []string{"lounge_access", "concierge", "free_shipping"},
+	})
+
 	inRuleTree := map[string]any{
 		"kind": "conditional",
 		"conditional": map[string]any{
@@ -990,10 +992,15 @@ func TestBusinessCaseE5_InVsIs(t *testing.T) {
 			"else": simpleFormulaTree("0"),
 		},
 	}
-	defInID := createDefinition(t, cfgSrv, company, "e5a_in_rule", "E5a IN Rule")
-	saveAndPublishDraft(t, cfgSrv, company, defInID, inRuleTree, []string{benefitsID})
+	saveAndPublishDraft(t, cfgSrv, "", defInID, inRuleTree, []string{benefitsInID})
 
 	// E5b: IS rule — all-of
+	defIsID := createDefinition(t, cfgSrv, "", "e5b_is_rule", "E5b IS Rule")
+	benefitsIsID := createVariableFor(t, cfgSrv, defIsID, map[string]any{
+		"key": "active_benefits", "name": "Active Benefits", "type": "array_string", "required": false,
+		"elements": []string{"lounge_access", "concierge", "free_shipping"},
+	})
+
 	isRuleTree := map[string]any{
 		"kind": "conditional",
 		"conditional": map[string]any{
@@ -1013,14 +1020,13 @@ func TestBusinessCaseE5_InVsIs(t *testing.T) {
 			"else": simpleFormulaTree("0"),
 		},
 	}
-	defIsID := createDefinition(t, cfgSrv, company, "e5b_is_rule", "E5b IS Rule")
-	saveAndPublishDraft(t, cfgSrv, company, defIsID, isRuleTree, []string{benefitsID})
+	saveAndPublishDraft(t, cfgSrv, "", defIsID, isRuleTree, []string{benefitsIsID})
 
 	// active_benefits = ["lounge_access", "free_shipping"]
 	payload := map[string]any{"variables": map[string]any{"active_benefits": []any{"lounge_access", "free_shipping"}}}
 
 	t.Run("E5a IN any-of lounge_access or concierge → 1 (true)", func(t *testing.T) {
-		resp := doRequest(t, intSrv, http.MethodPost, "/rules/e5a_in_rule/evaluate", company, payload)
+		resp := doRequest(t, intSrv, http.MethodPost, "/rules/e5a_in_rule/evaluate", "", payload)
 		require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
 		var er map[string]any
 		require.NoError(t, json.Unmarshal(resp.Body, &er))
@@ -1028,7 +1034,7 @@ func TestBusinessCaseE5_InVsIs(t *testing.T) {
 	})
 
 	t.Run("E5b IS all-of lounge_access and concierge → 0 (false, concierge missing)", func(t *testing.T) {
-		resp := doRequest(t, intSrv, http.MethodPost, "/rules/e5b_is_rule/evaluate", company, payload)
+		resp := doRequest(t, intSrv, http.MethodPost, "/rules/e5b_is_rule/evaluate", "", payload)
 		require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
 		var er map[string]any
 		require.NoError(t, json.Unmarshal(resp.Body, &er))
@@ -1042,17 +1048,6 @@ func TestBusinessCase5_FleetAggregates(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
-
-	vehiclesID := createVariable(t, cfgSrv, company, map[string]any{
-		"key": "vehicles", "name": "Vehicles", "type": "record_list", "required": true,
-		"fields": []map[string]any{
-			{"key": "value", "type": "float"},
-			{"key": "region", "type": "float"},
-			{"key": "claims", "type": "float"},
-			{"key": "coverage", "type": "string"},
-		},
-	})
 
 	vehiclesPayload := []any{
 		map[string]any{"value": 200000, "region": 130, "claims": 0, "coverage": "comprehensive"},
@@ -1079,15 +1074,24 @@ func TestBusinessCase5_FleetAggregates(t *testing.T) {
 
 	for _, tc := range tests {
 		tc := tc
-		defID := createDefinition(t, cfgSrv, company, tc.ruleKey, tc.name)
-		saveAndPublishDraft(t, cfgSrv, company, defID, simpleFormulaTree(tc.formula), []string{vehiclesID})
+		defID := createDefinition(t, cfgSrv, "", tc.ruleKey, tc.name)
+		vehiclesID := createVariableFor(t, cfgSrv, defID, map[string]any{
+			"key": "vehicles", "name": "Vehicles", "type": "record_list", "required": true,
+			"fields": []map[string]any{
+				{"key": "value", "type": "float"},
+				{"key": "region", "type": "float"},
+				{"key": "claims", "type": "float"},
+				{"key": "coverage", "type": "string"},
+			},
+		})
+		saveAndPublishDraft(t, cfgSrv, "", defID, simpleFormulaTree(tc.formula), []string{vehiclesID})
 	}
 
 	for _, tc := range tests {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			resp := doRequest(t, intSrv, http.MethodPost, "/rules/"+tc.ruleKey+"/evaluate",
-				company, map[string]any{"variables": map[string]any{"vehicles": vehiclesPayload}})
+				"", map[string]any{"variables": map[string]any{"vehicles": vehiclesPayload}})
 			require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
 			var er map[string]any
 			require.NoError(t, json.Unmarshal(resp.Body, &er))
@@ -1100,9 +1104,9 @@ func TestBusinessCase5I_FleetDiscount(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
 
-	vehiclesID := createVariable(t, cfgSrv, company, map[string]any{
+	defID := createDefinition(t, cfgSrv, "", "bc5i_fleet_discount", "Fleet Discount")
+	vehiclesID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "vehicles", "name": "Vehicles", "type": "record_list", "required": true,
 		"fields": []map[string]any{
 			{"key": "value", "type": "float"},
@@ -1119,27 +1123,13 @@ func TestBusinessCase5I_FleetDiscount(t *testing.T) {
 		map[string]any{"value": 80000, "region": 130, "claims": 0, "coverage": "third_party"},
 	}
 
-	// IF SUMIFS > 10000: SUMIFS * 0.90 ELSE SUMIFS
-	// We build the rule tree using a formula approach: use SUMIFS in both branches
-	// since we can't inject a mid-eval variable. The engine supports aggregate
-	// expressions in both condition formulas and bodies.
-	// Since the current engine doesn't support aggregate expressions in conditions
-	// directly via the comparison path, we use the formula approach: compute the
-	// aggregate in the formula, which the engine evaluates procedurally.
-	// The condition approach requires using a comparison with a variable, but we
-	// want to test the aggregate-in-formula approach as described in BUSINESS_CASE.md.
-	// The unit test (cases_test.go TestCase5I) manually injects the pre-computed
-	// SUMIFS; here we test the formula-only approach (no conditional needed for 5I
-	// if the test approach is "both branches use the aggregate"):
-	// For the HTTP test, we use a direct formula that produces the expected result.
 	// SUMIFS = 13125 > 10000 so branch = SUMIFS * 0.90 = 11812.50.
 	ruleTree := simpleFormulaTree(`SUMIFS({vehicles}, #.value * 0.025 * #.region / 100, #.coverage == "comprehensive") * 0.90`)
 
-	defID := createDefinition(t, cfgSrv, company, "bc5i_fleet_discount", "Fleet Discount")
-	saveAndPublishDraft(t, cfgSrv, company, defID, ruleTree, []string{vehiclesID})
+	saveAndPublishDraft(t, cfgSrv, "", defID, ruleTree, []string{vehiclesID})
 
 	resp := doRequest(t, intSrv, http.MethodPost, "/rules/bc5i_fleet_discount/evaluate",
-		company, map[string]any{"variables": map[string]any{"vehicles": vehiclesPayload}})
+		"", map[string]any{"variables": map[string]any{"vehicles": vehiclesPayload}})
 	require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
 	var er map[string]any
 	require.NoError(t, json.Unmarshal(resp.Body, &er))
@@ -1152,17 +1142,6 @@ func TestBusinessCase6_ExpenseReimbursement(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
-
-	expensesID := createVariable(t, cfgSrv, company, map[string]any{
-		"key": "expenses", "name": "Expenses", "type": "record_list", "required": true,
-		"fields": []map[string]any{
-			{"key": "amount", "type": "float"},
-			{"key": "category", "type": "string"},
-			{"key": "status", "type": "string"},
-			{"key": "region", "type": "string"},
-		},
-	})
 
 	expensesPayload := []any{
 		map[string]any{"amount": 1200, "category": "travel", "status": "approved", "region": "EU"},
@@ -1189,15 +1168,24 @@ func TestBusinessCase6_ExpenseReimbursement(t *testing.T) {
 
 	for _, tc := range tests {
 		tc := tc
-		defID := createDefinition(t, cfgSrv, company, tc.ruleKey, tc.name)
-		saveAndPublishDraft(t, cfgSrv, company, defID, simpleFormulaTree(tc.formula), []string{expensesID})
+		defID := createDefinition(t, cfgSrv, "", tc.ruleKey, tc.name)
+		expensesID := createVariableFor(t, cfgSrv, defID, map[string]any{
+			"key": "expenses", "name": "Expenses", "type": "record_list", "required": true,
+			"fields": []map[string]any{
+				{"key": "amount", "type": "float"},
+				{"key": "category", "type": "string"},
+				{"key": "status", "type": "string"},
+				{"key": "region", "type": "string"},
+			},
+		})
+		saveAndPublishDraft(t, cfgSrv, "", defID, simpleFormulaTree(tc.formula), []string{expensesID})
 	}
 
 	for _, tc := range tests {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			resp := doRequest(t, intSrv, http.MethodPost, "/rules/"+tc.ruleKey+"/evaluate",
-				company, map[string]any{"variables": map[string]any{"expenses": expensesPayload}})
+				"", map[string]any{"variables": map[string]any{"expenses": expensesPayload}})
 			require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
 			var er map[string]any
 			require.NoError(t, json.Unmarshal(resp.Body, &er))
@@ -1210,9 +1198,9 @@ func TestBusinessCase6H_MinScalarCap(t *testing.T) {
 	defer truncate(t)
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
-	const company = "acme"
 
-	expensesID := createVariable(t, cfgSrv, company, map[string]any{
+	defID := createDefinition(t, cfgSrv, "", "bc6h_min_cap", "Min Scalar Cap")
+	expensesID := createVariableFor(t, cfgSrv, defID, map[string]any{
 		"key": "expenses", "name": "Expenses", "type": "record_list", "required": true,
 		"fields": []map[string]any{
 			{"key": "amount", "type": "float"},
@@ -1232,11 +1220,10 @@ func TestBusinessCase6H_MinScalarCap(t *testing.T) {
 
 	// MIN(SUMIFS(approved), 2500) = MIN(2600, 2500) = 2500
 	formula := `MIN(SUMIFS({expenses}, #.amount, #.status == "approved"), 2500)`
-	defID := createDefinition(t, cfgSrv, company, "bc6h_min_cap", "Min Scalar Cap")
-	saveAndPublishDraft(t, cfgSrv, company, defID, simpleFormulaTree(formula), []string{expensesID})
+	saveAndPublishDraft(t, cfgSrv, "", defID, simpleFormulaTree(formula), []string{expensesID})
 
 	resp := doRequest(t, intSrv, http.MethodPost, "/rules/bc6h_min_cap/evaluate",
-		company, map[string]any{"variables": map[string]any{"expenses": expensesPayload}})
+		"", map[string]any{"variables": map[string]any{"expenses": expensesPayload}})
 	require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", resp.bodyString())
 	var er map[string]any
 	require.NoError(t, json.Unmarshal(resp.Body, &er))

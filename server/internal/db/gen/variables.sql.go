@@ -11,64 +11,68 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countDefinitionsUsingVariable = `-- name: CountDefinitionsUsingVariable :one
-SELECT COUNT(*) FROM definition_variable WHERE variable_id = $1
-`
-
-// Used to enforce the "in use" rule on DELETE: refuse if any definition_variable
-// row pins this variable.
-func (q *Queries) CountDefinitionsUsingVariable(ctx context.Context, variableID pgtype.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countDefinitionsUsingVariable, variableID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const createVariable = `-- name: CreateVariable :one
 
-INSERT INTO variable (company_id, key, name, value_type, required, default_value, is_enum)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, company_id, key, name, value_type, required, default_value, is_enum, created_at
+INSERT INTO variable (definition_id, key, name, value_type, required, default_value, is_enum, description, element_values)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, definition_id, key, name, value_type, required, default_value, is_enum, description, element_values, created_at
 `
 
 type CreateVariableParams struct {
-	CompanyID    string `json:"company_id"`
-	Key          string `json:"key"`
-	Name         string `json:"name"`
-	ValueType    string `json:"value_type"`
-	Required     bool   `json:"required"`
-	DefaultValue []byte `json:"default_value"`
-	IsEnum       bool   `json:"is_enum"`
+	DefinitionID  pgtype.UUID `json:"definition_id"`
+	Key           string      `json:"key"`
+	Name          string      `json:"name"`
+	ValueType     string      `json:"value_type"`
+	Required      bool        `json:"required"`
+	DefaultValue  []byte      `json:"default_value"`
+	IsEnum        bool        `json:"is_enum"`
+	Description   string      `json:"description"`
+	ElementValues []byte      `json:"element_values"`
+}
+
+type CreateVariableRow struct {
+	ID            pgtype.UUID        `json:"id"`
+	DefinitionID  pgtype.UUID        `json:"definition_id"`
+	Key           string             `json:"key"`
+	Name          string             `json:"name"`
+	ValueType     string             `json:"value_type"`
+	Required      bool               `json:"required"`
+	DefaultValue  []byte             `json:"default_value"`
+	IsEnum        bool               `json:"is_enum"`
+	Description   string             `json:"description"`
+	ElementValues []byte             `json:"element_values"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
 // Queries for the variable + variable_option aggregate.
 //
-// Tenancy: every SELECT/UPDATE/DELETE filters by company_id. The handler always
-// supplies company_id from the X-Company-Id header (never from a request body).
-// A row owned by another company is invisible — cross-tenant reads return zero
-// rows (the handler translates that into a 404 to avoid an existence leak).
-//
+// Variables are scoped to a definition (definition_id FK).
+// No company_id filter — tenancy has been removed.
 // variable_option rows cascade on variable delete via the migration's FK.
-func (q *Queries) CreateVariable(ctx context.Context, arg CreateVariableParams) (Variable, error) {
+func (q *Queries) CreateVariable(ctx context.Context, arg CreateVariableParams) (CreateVariableRow, error) {
 	row := q.db.QueryRow(ctx, createVariable,
-		arg.CompanyID,
+		arg.DefinitionID,
 		arg.Key,
 		arg.Name,
 		arg.ValueType,
 		arg.Required,
 		arg.DefaultValue,
 		arg.IsEnum,
+		arg.Description,
+		arg.ElementValues,
 	)
-	var i Variable
+	var i CreateVariableRow
 	err := row.Scan(
 		&i.ID,
-		&i.CompanyID,
+		&i.DefinitionID,
 		&i.Key,
 		&i.Name,
 		&i.ValueType,
 		&i.Required,
 		&i.DefaultValue,
 		&i.IsEnum,
+		&i.Description,
+		&i.ElementValues,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -84,16 +88,16 @@ func (q *Queries) DeleteRecordFields(ctx context.Context, variableID pgtype.UUID
 }
 
 const deleteVariable = `-- name: DeleteVariable :execrows
-DELETE FROM variable WHERE id = $1 AND company_id = $2
+DELETE FROM variable WHERE id = $1 AND definition_id = $2
 `
 
 type DeleteVariableParams struct {
-	ID        pgtype.UUID `json:"id"`
-	CompanyID string      `json:"company_id"`
+	ID           pgtype.UUID `json:"id"`
+	DefinitionID pgtype.UUID `json:"definition_id"`
 }
 
 func (q *Queries) DeleteVariable(ctx context.Context, arg DeleteVariableParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteVariable, arg.ID, arg.CompanyID)
+	result, err := q.db.Exec(ctx, deleteVariable, arg.ID, arg.DefinitionID)
 	if err != nil {
 		return 0, err
 	}
@@ -110,28 +114,44 @@ func (q *Queries) DeleteVariableOptions(ctx context.Context, variableID pgtype.U
 }
 
 const getVariableByID = `-- name: GetVariableByID :one
-SELECT id, company_id, key, name, value_type, required, default_value, is_enum, created_at
+SELECT id, definition_id, key, name, value_type, required, default_value, is_enum, description, element_values, created_at
 FROM variable
-WHERE id = $1 AND company_id = $2
+WHERE id = $1 AND definition_id = $2
 `
 
 type GetVariableByIDParams struct {
-	ID        pgtype.UUID `json:"id"`
-	CompanyID string      `json:"company_id"`
+	ID           pgtype.UUID `json:"id"`
+	DefinitionID pgtype.UUID `json:"definition_id"`
 }
 
-func (q *Queries) GetVariableByID(ctx context.Context, arg GetVariableByIDParams) (Variable, error) {
-	row := q.db.QueryRow(ctx, getVariableByID, arg.ID, arg.CompanyID)
-	var i Variable
+type GetVariableByIDRow struct {
+	ID            pgtype.UUID        `json:"id"`
+	DefinitionID  pgtype.UUID        `json:"definition_id"`
+	Key           string             `json:"key"`
+	Name          string             `json:"name"`
+	ValueType     string             `json:"value_type"`
+	Required      bool               `json:"required"`
+	DefaultValue  []byte             `json:"default_value"`
+	IsEnum        bool               `json:"is_enum"`
+	Description   string             `json:"description"`
+	ElementValues []byte             `json:"element_values"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) GetVariableByID(ctx context.Context, arg GetVariableByIDParams) (GetVariableByIDRow, error) {
+	row := q.db.QueryRow(ctx, getVariableByID, arg.ID, arg.DefinitionID)
+	var i GetVariableByIDRow
 	err := row.Scan(
 		&i.ID,
-		&i.CompanyID,
+		&i.DefinitionID,
 		&i.Key,
 		&i.Name,
 		&i.ValueType,
 		&i.Required,
 		&i.DefaultValue,
 		&i.IsEnum,
+		&i.Description,
+		&i.ElementValues,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -313,32 +333,111 @@ func (q *Queries) ListRecordFieldsForVariables(ctx context.Context, variableIds 
 	return items, nil
 }
 
-const listVariablesByCompany = `-- name: ListVariablesByCompany :many
-SELECT id, company_id, key, name, value_type, required, default_value, is_enum, created_at
+const listVariablesByDefinition = `-- name: ListVariablesByDefinition :many
+SELECT id, definition_id, key, name, value_type, required, default_value, is_enum, description, element_values, created_at
 FROM variable
-WHERE company_id = $1
+WHERE definition_id = $1
 ORDER BY created_at ASC, id ASC
 `
 
-func (q *Queries) ListVariablesByCompany(ctx context.Context, companyID string) ([]Variable, error) {
-	rows, err := q.db.Query(ctx, listVariablesByCompany, companyID)
+type ListVariablesByDefinitionRow struct {
+	ID            pgtype.UUID        `json:"id"`
+	DefinitionID  pgtype.UUID        `json:"definition_id"`
+	Key           string             `json:"key"`
+	Name          string             `json:"name"`
+	ValueType     string             `json:"value_type"`
+	Required      bool               `json:"required"`
+	DefaultValue  []byte             `json:"default_value"`
+	IsEnum        bool               `json:"is_enum"`
+	Description   string             `json:"description"`
+	ElementValues []byte             `json:"element_values"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListVariablesByDefinition(ctx context.Context, definitionID pgtype.UUID) ([]ListVariablesByDefinitionRow, error) {
+	rows, err := q.db.Query(ctx, listVariablesByDefinition, definitionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Variable{}
+	items := []ListVariablesByDefinitionRow{}
 	for rows.Next() {
-		var i Variable
+		var i ListVariablesByDefinitionRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.CompanyID,
+			&i.DefinitionID,
 			&i.Key,
 			&i.Name,
 			&i.ValueType,
 			&i.Required,
 			&i.DefaultValue,
 			&i.IsEnum,
+			&i.Description,
+			&i.ElementValues,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVariablesByDefinitionWithOptions = `-- name: ListVariablesByDefinitionWithOptions :many
+SELECT v.id, v.definition_id, v.key, v.name, v.value_type, v.required, v.default_value,
+       v.is_enum, v.description, v.element_values, v.created_at,
+       vo.option_key, vo.option_value, vo.sort_order AS opt_sort
+FROM variable v
+LEFT JOIN variable_option vo ON vo.variable_id = v.id
+WHERE v.definition_id = $1
+ORDER BY v.key, vo.sort_order
+`
+
+type ListVariablesByDefinitionWithOptionsRow struct {
+	ID            pgtype.UUID        `json:"id"`
+	DefinitionID  pgtype.UUID        `json:"definition_id"`
+	Key           string             `json:"key"`
+	Name          string             `json:"name"`
+	ValueType     string             `json:"value_type"`
+	Required      bool               `json:"required"`
+	DefaultValue  []byte             `json:"default_value"`
+	IsEnum        bool               `json:"is_enum"`
+	Description   string             `json:"description"`
+	ElementValues []byte             `json:"element_values"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	OptionKey     pgtype.Text        `json:"option_key"`
+	OptionValue   []byte             `json:"option_value"`
+	OptSort       pgtype.Int4        `json:"opt_sort"`
+}
+
+// Returns the full variable + options for every variable belonging to a definition.
+func (q *Queries) ListVariablesByDefinitionWithOptions(ctx context.Context, definitionID pgtype.UUID) ([]ListVariablesByDefinitionWithOptionsRow, error) {
+	rows, err := q.db.Query(ctx, listVariablesByDefinitionWithOptions, definitionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListVariablesByDefinitionWithOptionsRow{}
+	for rows.Next() {
+		var i ListVariablesByDefinitionWithOptionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DefinitionID,
+			&i.Key,
+			&i.Name,
+			&i.ValueType,
+			&i.Required,
+			&i.DefaultValue,
+			&i.IsEnum,
+			&i.Description,
+			&i.ElementValues,
+			&i.CreatedAt,
+			&i.OptionKey,
+			&i.OptionValue,
+			&i.OptSort,
 		); err != nil {
 			return nil, err
 		}
@@ -355,41 +454,63 @@ UPDATE variable
 SET name = $3,
     required = $4,
     default_value = $5,
-    is_enum = $6
-WHERE id = $1 AND company_id = $2
-RETURNING id, company_id, key, name, value_type, required, default_value, is_enum, created_at
+    is_enum = $6,
+    description = $7,
+    element_values = $8
+WHERE id = $1 AND definition_id = $2
+RETURNING id, definition_id, key, name, value_type, required, default_value, is_enum, description, element_values, created_at
 `
 
 type UpdateVariableParams struct {
-	ID           pgtype.UUID `json:"id"`
-	CompanyID    string      `json:"company_id"`
-	Name         string      `json:"name"`
-	Required     bool        `json:"required"`
-	DefaultValue []byte      `json:"default_value"`
-	IsEnum       bool        `json:"is_enum"`
+	ID            pgtype.UUID `json:"id"`
+	DefinitionID  pgtype.UUID `json:"definition_id"`
+	Name          string      `json:"name"`
+	Required      bool        `json:"required"`
+	DefaultValue  []byte      `json:"default_value"`
+	IsEnum        bool        `json:"is_enum"`
+	Description   string      `json:"description"`
+	ElementValues []byte      `json:"element_values"`
+}
+
+type UpdateVariableRow struct {
+	ID            pgtype.UUID        `json:"id"`
+	DefinitionID  pgtype.UUID        `json:"definition_id"`
+	Key           string             `json:"key"`
+	Name          string             `json:"name"`
+	ValueType     string             `json:"value_type"`
+	Required      bool               `json:"required"`
+	DefaultValue  []byte             `json:"default_value"`
+	IsEnum        bool               `json:"is_enum"`
+	Description   string             `json:"description"`
+	ElementValues []byte             `json:"element_values"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
 // Update mutable fields. key and value_type are immutable and are NOT in this
-// statement on purpose. company_id is in the WHERE for tenancy.
-func (q *Queries) UpdateVariable(ctx context.Context, arg UpdateVariableParams) (Variable, error) {
+// statement on purpose.
+func (q *Queries) UpdateVariable(ctx context.Context, arg UpdateVariableParams) (UpdateVariableRow, error) {
 	row := q.db.QueryRow(ctx, updateVariable,
 		arg.ID,
-		arg.CompanyID,
+		arg.DefinitionID,
 		arg.Name,
 		arg.Required,
 		arg.DefaultValue,
 		arg.IsEnum,
+		arg.Description,
+		arg.ElementValues,
 	)
-	var i Variable
+	var i UpdateVariableRow
 	err := row.Scan(
 		&i.ID,
-		&i.CompanyID,
+		&i.DefinitionID,
 		&i.Key,
 		&i.Name,
 		&i.ValueType,
 		&i.Required,
 		&i.DefaultValue,
 		&i.IsEnum,
+		&i.Description,
+		&i.ElementValues,
 		&i.CreatedAt,
 	)
 	return i, err

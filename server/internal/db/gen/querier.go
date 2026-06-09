@@ -11,89 +11,80 @@ import (
 )
 
 type Querier interface {
-	// Used to enforce the "in use" rule on DELETE: refuse if any definition_variable
-	// row pins this variable.
-	CountDefinitionsUsingVariable(ctx context.Context, variableID pgtype.UUID) (int64, error)
 	// Queries for case_type + case_type_value (master data).
 	//
-	// Tenancy: case_type is company-scoped. Every query filters by company_id.
+	// No company_id filter — tenancy has been removed.
 	// case_type_value rows are owned by their case_type (cascade on delete).
 	CreateCaseType(ctx context.Context, arg CreateCaseTypeParams) (CaseType, error)
-	// Queries for definition + definition_version + definition_variable aggregates.
+	// Queries for definition + definition_version aggregates.
 	//
-	// Tenancy: every SELECT/UPDATE/DELETE on definition/definition_version filters
-	// by company_id. A row owned by another company returns zero rows (the handler
-	// maps that to 404). definition_version rows are immutable once published
-	// (FR-15); the handler must never issue an UPDATE on a published version row.
-	CreateDefinition(ctx context.Context, arg CreateDefinitionParams) (Definition, error)
+	// No company_id filter — tenancy has been removed.
+	// definition.company_id is a metadata label (per mockup), not a tenancy field.
+	// definition_version rows are immutable once published (FR-15);
+	// the handler must never issue an UPDATE on a published version row.
+	CreateDefinition(ctx context.Context, arg CreateDefinitionParams) (CreateDefinitionRow, error)
 	// ── definition_version ──────────────────────────────────────────────────────
-	// Inserts version 1 draft. For subsequent versions, use UpsertDraftVersion.
+	// Inserts version 1 draft. For subsequent versions, use UpdateDraftRuleTree.
 	CreateDraftVersion(ctx context.Context, arg CreateDraftVersionParams) (DefinitionVersion, error)
 	// Queries for the variable + variable_option aggregate.
 	//
-	// Tenancy: every SELECT/UPDATE/DELETE filters by company_id. The handler always
-	// supplies company_id from the X-Company-Id header (never from a request body).
-	// A row owned by another company is invisible — cross-tenant reads return zero
-	// rows (the handler translates that into a 404 to avoid an existence leak).
-	//
+	// Variables are scoped to a definition (definition_id FK).
+	// No company_id filter — tenancy has been removed.
 	// variable_option rows cascade on variable delete via the migration's FK.
-	CreateVariable(ctx context.Context, arg CreateVariableParams) (Variable, error)
-	DeleteCaseType(ctx context.Context, arg DeleteCaseTypeParams) (int64, error)
+	CreateVariable(ctx context.Context, arg CreateVariableParams) (CreateVariableRow, error)
+	DeleteCaseType(ctx context.Context, id pgtype.UUID) (int64, error)
 	DeleteCaseTypeValues(ctx context.Context, caseTypeID pgtype.UUID) error
-	DeleteDefinition(ctx context.Context, arg DeleteDefinitionParams) (int64, error)
-	DeleteDefinitionVariables(ctx context.Context, versionID pgtype.UUID) error
+	DeleteDefinition(ctx context.Context, id pgtype.UUID) (int64, error)
 	DeleteRecordFields(ctx context.Context, variableID pgtype.UUID) error
 	DeleteVariable(ctx context.Context, arg DeleteVariableParams) (int64, error)
 	DeleteVariableOptions(ctx context.Context, variableID pgtype.UUID) error
-	GetCaseTypeByID(ctx context.Context, arg GetCaseTypeByIDParams) (CaseType, error)
-	GetCaseTypeByKey(ctx context.Context, arg GetCaseTypeByKeyParams) (CaseType, error)
+	GetCaseTypeByID(ctx context.Context, id pgtype.UUID) (CaseType, error)
+	GetCaseTypeByKey(ctx context.Context, key string) (CaseType, error)
 	// Returns all values for a case_type in one query (for evaluate).
-	GetCaseTypeWithValues(ctx context.Context, arg GetCaseTypeWithValuesParams) ([]CaseTypeValue, error)
-	GetDefinitionByID(ctx context.Context, arg GetDefinitionByIDParams) (Definition, error)
-	GetDefinitionByKey(ctx context.Context, arg GetDefinitionByKeyParams) (Definition, error)
+	GetCaseTypeWithValues(ctx context.Context, key string) ([]CaseTypeValue, error)
+	GetDefinitionByID(ctx context.Context, id pgtype.UUID) (GetDefinitionByIDRow, error)
+	GetDefinitionByKey(ctx context.Context, key string) (GetDefinitionByKeyRow, error)
 	// Returns the single open draft for a definition (enforced by partial unique index).
 	GetDraftVersion(ctx context.Context, definitionID pgtype.UUID) (DefinitionVersion, error)
 	// Returns both definition + version for the Integration API get/evaluate.
-	GetLatestPublishedByKey(ctx context.Context, arg GetLatestPublishedByKeyParams) (GetLatestPublishedByKeyRow, error)
+	GetLatestPublishedByKey(ctx context.Context, key string) (GetLatestPublishedByKeyRow, error)
 	// Returns the highest-version published row for a definition (for evaluate).
-	GetLatestPublishedVersion(ctx context.Context, arg GetLatestPublishedVersionParams) (DefinitionVersion, error)
+	GetLatestPublishedVersion(ctx context.Context, key string) (DefinitionVersion, error)
 	// Returns max(version)+1 for this definition, or 1 if no versions exist yet.
 	GetNextVersionNumber(ctx context.Context, definitionID pgtype.UUID) (int32, error)
-	GetVariableByID(ctx context.Context, arg GetVariableByIDParams) (Variable, error)
+	GetVariableByID(ctx context.Context, arg GetVariableByIDParams) (GetVariableByIDRow, error)
 	GetVersionByID(ctx context.Context, id pgtype.UUID) (DefinitionVersion, error)
 	// ── case_type_value ──────────────────────────────────────────────────────────
 	InsertCaseTypeValue(ctx context.Context, arg InsertCaseTypeValueParams) error
-	// ── definition_variable (variable registry for a version) ───────────────────
-	InsertDefinitionVariable(ctx context.Context, arg InsertDefinitionVariableParams) error
 	// ── variable_record_field ────────────────────────────────────────────────────
 	InsertRecordField(ctx context.Context, arg InsertRecordFieldParams) error
 	InsertVariableOption(ctx context.Context, arg InsertVariableOptionParams) error
 	ListCaseTypeValues(ctx context.Context, caseTypeID pgtype.UUID) ([]CaseTypeValue, error)
-	ListCaseTypesByCompany(ctx context.Context, companyID string) ([]CaseType, error)
-	ListDefinitionsByCompany(ctx context.Context, companyID string) ([]Definition, error)
+	ListCaseTypes(ctx context.Context) ([]CaseType, error)
+	ListDefinitions(ctx context.Context) ([]ListDefinitionsRow, error)
 	ListOptionsForVariable(ctx context.Context, variableID pgtype.UUID) ([]VariableOption, error)
 	// Bulk fetch options for many variables in one round trip.
 	ListOptionsForVariables(ctx context.Context, variableIds []pgtype.UUID) ([]VariableOption, error)
 	// Used by the Integration API list endpoint.
-	ListPublishedRulesByCompany(ctx context.Context, companyID string) ([]ListPublishedRulesByCompanyRow, error)
+	ListPublishedRules(ctx context.Context) ([]ListPublishedRulesRow, error)
 	ListRecordFieldsForVariable(ctx context.Context, variableID pgtype.UUID) ([]VariableRecordField, error)
 	// Bulk fetch record fields for many variables in one round trip.
 	ListRecordFieldsForVariables(ctx context.Context, variableIds []pgtype.UUID) ([]VariableRecordField, error)
-	ListVariablesByCompany(ctx context.Context, companyID string) ([]Variable, error)
-	// Returns the full variable + options for every variable registered to a version.
-	ListVariablesForVersion(ctx context.Context, versionID pgtype.UUID) ([]ListVariablesForVersionRow, error)
+	ListVariablesByDefinition(ctx context.Context, definitionID pgtype.UUID) ([]ListVariablesByDefinitionRow, error)
+	// Returns the full variable + options for every variable belonging to a definition.
+	ListVariablesByDefinitionWithOptions(ctx context.Context, definitionID pgtype.UUID) ([]ListVariablesByDefinitionWithOptionsRow, error)
 	ListVersionsByDefinition(ctx context.Context, definitionID pgtype.UUID) ([]DefinitionVersion, error)
 	// Atomically transitions draft → published. Returns the updated row.
 	// Caller must validate the tree before calling this.
 	PublishDraftVersion(ctx context.Context, id pgtype.UUID) (DefinitionVersion, error)
 	UpdateCaseType(ctx context.Context, arg UpdateCaseTypeParams) (CaseType, error)
-	UpdateDefinitionName(ctx context.Context, arg UpdateDefinitionNameParams) (Definition, error)
+	UpdateDefinitionInfo(ctx context.Context, arg UpdateDefinitionInfoParams) (UpdateDefinitionInfoRow, error)
 	// Updates the rule tree of an existing draft. Caller must verify status='draft'
 	// before calling (never update a published version).
 	UpdateDraftRuleTree(ctx context.Context, arg UpdateDraftRuleTreeParams) (DefinitionVersion, error)
 	// Update mutable fields. key and value_type are immutable and are NOT in this
-	// statement on purpose. company_id is in the WHERE for tenancy.
-	UpdateVariable(ctx context.Context, arg UpdateVariableParams) (Variable, error)
+	// statement on purpose.
+	UpdateVariable(ctx context.Context, arg UpdateVariableParams) (UpdateVariableRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

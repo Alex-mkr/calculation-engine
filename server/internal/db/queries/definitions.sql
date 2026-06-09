@@ -1,65 +1,70 @@
--- Queries for definition + definition_version + definition_variable aggregates.
+-- Queries for definition + definition_version aggregates.
 --
--- Tenancy: every SELECT/UPDATE/DELETE on definition/definition_version filters
--- by company_id. A row owned by another company returns zero rows (the handler
--- maps that to 404). definition_version rows are immutable once published
--- (FR-15); the handler must never issue an UPDATE on a published version row.
+-- No company_id filter — tenancy has been removed.
+-- definition.company_id is a metadata label (per mockup), not a tenancy field.
+-- definition_version rows are immutable once published (FR-15);
+-- the handler must never issue an UPDATE on a published version row.
 
 -- name: CreateDefinition :one
-INSERT INTO definition (company_id, key, name)
-VALUES ($1, $2, $3)
-RETURNING *;
+INSERT INTO definition (key, name, description, company_id)
+VALUES ($1, $2, $3, $4)
+RETURNING id, key, name, description, company_id, created_at;
 
 -- name: GetDefinitionByID :one
-SELECT * FROM definition
-WHERE id = $1 AND company_id = $2;
+SELECT id, key, name, description, company_id, created_at FROM definition
+WHERE id = $1;
 
 -- name: GetDefinitionByKey :one
-SELECT * FROM definition
-WHERE key = $1 AND company_id = $2;
+SELECT id, key, name, description, company_id, created_at FROM definition
+WHERE key = $1;
 
--- name: ListDefinitionsByCompany :many
-SELECT * FROM definition
-WHERE company_id = $1
+-- name: ListDefinitions :many
+SELECT id, key, name, description, company_id, created_at FROM definition
 ORDER BY created_at DESC;
 
--- name: UpdateDefinitionName :one
+-- name: UpdateDefinitionInfo :one
 UPDATE definition
-SET name = $3
-WHERE id = $1 AND company_id = $2
-RETURNING *;
+SET name = $2,
+    description = $3,
+    company_id = $4
+WHERE id = $1
+RETURNING id, key, name, description, company_id, created_at;
 
 -- name: DeleteDefinition :execrows
 DELETE FROM definition
-WHERE id = $1 AND company_id = $2;
+WHERE id = $1;
 
 -- ── definition_version ──────────────────────────────────────────────────────
 
 -- name: CreateDraftVersion :one
--- Inserts version 1 draft. For subsequent versions, use UpsertDraftVersion.
+-- Inserts version 1 draft. For subsequent versions, use UpdateDraftRuleTree.
 INSERT INTO definition_version (definition_id, version, status, rule_tree, referenced_vars)
 VALUES ($1, $2, 'draft', $3, $4)
-RETURNING *;
+RETURNING id, definition_id, version, status, rule_tree, referenced_vars, created_at;
 
 -- name: GetDraftVersion :one
 -- Returns the single open draft for a definition (enforced by partial unique index).
-SELECT * FROM definition_version
+SELECT id, definition_id, version, status, rule_tree, referenced_vars, created_at
+FROM definition_version
 WHERE definition_id = $1 AND status = 'draft';
 
 -- name: GetLatestPublishedVersion :one
 -- Returns the highest-version published row for a definition (for evaluate).
-SELECT dv.* FROM definition_version dv
+SELECT dv.id, dv.definition_id, dv.version, dv.status, dv.rule_tree, dv.referenced_vars, dv.created_at
+FROM definition_version dv
 JOIN definition d ON d.id = dv.definition_id
-WHERE d.key = $1 AND d.company_id = $2 AND dv.status = 'published'
+WHERE d.key = $1 AND dv.status = 'published'
 ORDER BY dv.version DESC
 LIMIT 1;
 
 -- name: GetVersionByID :one
-SELECT * FROM definition_version
+SELECT id, definition_id, version, status, rule_tree, referenced_vars, created_at
+FROM definition_version
 WHERE id = $1;
 
 -- name: ListVersionsByDefinition :many
-SELECT * FROM definition_version
+SELECT id, definition_id, version, status, rule_tree, referenced_vars, created_at
+FROM definition_version
 WHERE definition_id = $1
 ORDER BY version DESC;
 
@@ -69,7 +74,7 @@ ORDER BY version DESC;
 UPDATE definition_version
 SET rule_tree = $2, referenced_vars = $3
 WHERE id = $1 AND status = 'draft'
-RETURNING *;
+RETURNING id, definition_id, version, status, rule_tree, referenced_vars, created_at;
 
 -- name: PublishDraftVersion :one
 -- Atomically transitions draft → published. Returns the updated row.
@@ -77,7 +82,7 @@ RETURNING *;
 UPDATE definition_version
 SET status = 'published'
 WHERE id = $1 AND status = 'draft'
-RETURNING *;
+RETURNING id, definition_id, version, status, rule_tree, referenced_vars, created_at;
 
 -- name: GetNextVersionNumber :one
 -- Returns max(version)+1 for this definition, or 1 if no versions exist yet.
@@ -85,39 +90,20 @@ SELECT COALESCE(MAX(version), 0) + 1 AS next_version
 FROM definition_version
 WHERE definition_id = $1;
 
--- ── definition_variable (variable registry for a version) ───────────────────
-
--- name: InsertDefinitionVariable :exec
-INSERT INTO definition_variable (version_id, variable_id)
-VALUES ($1, $2)
-ON CONFLICT DO NOTHING;
-
--- name: DeleteDefinitionVariables :exec
-DELETE FROM definition_variable WHERE version_id = $1;
-
--- name: ListVariablesForVersion :many
--- Returns the full variable + options for every variable registered to a version.
-SELECT v.*, vo.option_key, vo.option_value, vo.sort_order AS opt_sort
-FROM definition_variable dv
-JOIN variable v ON v.id = dv.variable_id
-LEFT JOIN variable_option vo ON vo.variable_id = v.id
-WHERE dv.version_id = $1
-ORDER BY v.key, vo.sort_order;
-
--- name: ListPublishedRulesByCompany :many
+-- name: ListPublishedRules :many
 -- Used by the Integration API list endpoint.
-SELECT d.key, d.name, dv.version, dv.id AS version_id
+SELECT d.key, d.name, d.description, d.company_id, dv.version, dv.id AS version_id, d.id AS def_id
 FROM definition d
 JOIN definition_version dv ON dv.definition_id = d.id
-WHERE d.company_id = $1 AND dv.status = 'published'
+WHERE dv.status = 'published'
 ORDER BY dv.version DESC;
 
 -- name: GetLatestPublishedByKey :one
 -- Returns both definition + version for the Integration API get/evaluate.
-SELECT d.id AS def_id, d.key, d.name, d.company_id,
+SELECT d.id AS def_id, d.key, d.name, d.description, d.company_id,
        dv.id AS version_id, dv.version, dv.rule_tree, dv.referenced_vars, dv.status
 FROM definition d
 JOIN definition_version dv ON dv.definition_id = d.id
-WHERE d.key = $1 AND d.company_id = $2 AND dv.status = 'published'
+WHERE d.key = $1 AND dv.status = 'published'
 ORDER BY dv.version DESC
 LIMIT 1;

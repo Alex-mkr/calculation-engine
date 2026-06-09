@@ -193,9 +193,9 @@ func truncate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	const stmt = `TRUNCATE
+		variable_record_field,
 		variable_option,
 		variable,
-		definition_variable,
 		definition_dependency,
 		definition_version,
 		definition,

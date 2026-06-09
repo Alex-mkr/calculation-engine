@@ -71,29 +71,6 @@ func TestCaseTypes_CRUD(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
-func TestCaseTypes_TenancyIsolation(t *testing.T) {
-	truncate(t)
-	srv := newServer(t)
-	body := map[string]any{"key": "premium", "name": "Premium", "values": []map[string]any{}}
-
-	resp := doRequest(t, srv, http.MethodPost, "/case-types", "acme", body)
-	require.Equal(t, http.StatusCreated, resp.StatusCode)
-	id := decodeJSON(t, resp)["id"].(string)
-
-	// globex tries to read acme's case type — 404.
-	resp = doRequest(t, srv, http.MethodGet, "/case-types/"+id, "globex", nil)
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
-
-	// globex's list is empty.
-	resp = doRequest(t, srv, http.MethodGet, "/case-types", "globex", nil)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	out := decodeJSON(t, resp)
-	assert.Empty(t, out["caseTypes"])
-
-	// Different companies can use the same key.
-	resp = doRequest(t, srv, http.MethodPost, "/case-types", "globex", body)
-	assert.Equal(t, http.StatusCreated, resp.StatusCode)
-}
 
 func TestCaseTypes_DuplicateKey(t *testing.T) {
 	truncate(t)
@@ -109,12 +86,6 @@ func TestCaseTypes_DuplicateKey(t *testing.T) {
 	assert.Equal(t, "DUPLICATE_KEY", inner["code"])
 }
 
-func TestCaseTypes_TenancyHeaderRequired(t *testing.T) {
-	truncate(t)
-	srv := newServer(t)
-	resp := doRequest(t, srv, http.MethodGet, "/case-types", "", nil)
-	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-}
 
 // TestCaseTypes_AppliedDuringEvaluate confirms FR-9 / SPEC §10:
 // case-type values fill the variable map; explicit payload variables override.
@@ -123,17 +94,14 @@ func TestCaseTypes_AppliedDuringEvaluate(t *testing.T) {
 	cfgSrv := newServer(t)
 	intSrv := newIntegrationServer(t)
 
-	// 1. Define two float variables.
-	createVar := func(key, name string) string {
-		body := map[string]any{
-			"key": key, "name": name, "type": "float", "required": true, "isEnum": false,
-		}
-		resp := doRequest(t, cfgSrv, http.MethodPost, "/variables", "acme", body)
-		require.Equal(t, http.StatusCreated, resp.StatusCode, "create %s body=%s", key, string(resp.Body))
-		return decodeJSON(t, resp)["id"].(string)
-	}
-	baseID := createVar("base", "Base")
-	multID := createVar("multiplier", "Multiplier")
+	// 1. Create the rule definition and two float variables under it.
+	defID := createDefinition(t, cfgSrv, "", "product", "Product")
+	baseID := createVariableFor(t, cfgSrv, defID, map[string]any{
+		"key": "base", "name": "Base", "type": "float", "required": true, "isEnum": false,
+	})
+	multID := createVariableFor(t, cfgSrv, defID, map[string]any{
+		"key": "multiplier", "name": "Multiplier", "type": "float", "required": true, "isEnum": false,
+	})
 
 	// 2. Create a case type with base=10 and multiplier=2.
 	ctBody := map[string]any{
@@ -147,28 +115,20 @@ func TestCaseTypes_AppliedDuringEvaluate(t *testing.T) {
 	resp := doRequest(t, cfgSrv, http.MethodPost, "/case-types", "acme", ctBody)
 	require.Equal(t, http.StatusCreated, resp.StatusCode, "create case-type body=%s", string(resp.Body))
 
-	// 3. Define a rule: result = base * multiplier.
-	defResp := doRequest(t, cfgSrv, http.MethodPost, "/definitions", "acme", map[string]any{
-		"key":  "product",
-		"name": "Product",
-	})
-	require.Equal(t, http.StatusCreated, defResp.StatusCode, "create definition body=%s", string(defResp.Body))
-	defID := decodeJSON(t, defResp)["id"].(string)
-
-	// PUT draft tree.
+	// 3. Save draft and publish: result = base * multiplier.
 	draftBody := map[string]any{
 		"ruleTree": map[string]any{
 			"kind":    "formula",
 			"formula": map[string]any{"expr": "{base} * {multiplier}"},
 		},
-		"variableIds": []string{baseID, multID},
 	}
-	resp = doRequest(t, cfgSrv, http.MethodPut, "/definitions/"+defID+"/draft", "acme", draftBody)
+	resp = doRequest(t, cfgSrv, http.MethodPut, "/definitions/"+defID+"/draft", "", draftBody)
 	require.Equal(t, http.StatusOK, resp.StatusCode, "put draft body=%s", string(resp.Body))
 
-	// Publish.
-	resp = doRequest(t, cfgSrv, http.MethodPost, "/definitions/"+defID+"/publish", "acme", nil)
+	resp = doRequest(t, cfgSrv, http.MethodPost, "/definitions/"+defID+"/publish", "", nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, "publish body=%s", string(resp.Body))
+
+	_ = []string{baseID, multID} // variables are scoped to the definition
 
 	// 4. Evaluate with caseType, no explicit variables — expect 10 * 2 = 20.
 	evalBody := map[string]any{

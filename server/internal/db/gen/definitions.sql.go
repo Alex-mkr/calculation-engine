@@ -13,31 +13,47 @@ import (
 
 const createDefinition = `-- name: CreateDefinition :one
 
-INSERT INTO definition (company_id, key, name)
-VALUES ($1, $2, $3)
-RETURNING id, company_id, key, name, created_at
+INSERT INTO definition (key, name, description, company_id)
+VALUES ($1, $2, $3, $4)
+RETURNING id, key, name, description, company_id, created_at
 `
 
 type CreateDefinitionParams struct {
-	CompanyID string `json:"company_id"`
-	Key       string `json:"key"`
-	Name      string `json:"name"`
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	CompanyID   string `json:"company_id"`
 }
 
-// Queries for definition + definition_version + definition_variable aggregates.
+type CreateDefinitionRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	Key         string             `json:"key"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	CompanyID   string             `json:"company_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+// Queries for definition + definition_version aggregates.
 //
-// Tenancy: every SELECT/UPDATE/DELETE on definition/definition_version filters
-// by company_id. A row owned by another company returns zero rows (the handler
-// maps that to 404). definition_version rows are immutable once published
-// (FR-15); the handler must never issue an UPDATE on a published version row.
-func (q *Queries) CreateDefinition(ctx context.Context, arg CreateDefinitionParams) (Definition, error) {
-	row := q.db.QueryRow(ctx, createDefinition, arg.CompanyID, arg.Key, arg.Name)
-	var i Definition
+// No company_id filter — tenancy has been removed.
+// definition.company_id is a metadata label (per mockup), not a tenancy field.
+// definition_version rows are immutable once published (FR-15);
+// the handler must never issue an UPDATE on a published version row.
+func (q *Queries) CreateDefinition(ctx context.Context, arg CreateDefinitionParams) (CreateDefinitionRow, error) {
+	row := q.db.QueryRow(ctx, createDefinition,
+		arg.Key,
+		arg.Name,
+		arg.Description,
+		arg.CompanyID,
+	)
+	var i CreateDefinitionRow
 	err := row.Scan(
 		&i.ID,
-		&i.CompanyID,
 		&i.Key,
 		&i.Name,
+		&i.Description,
+		&i.CompanyID,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -58,7 +74,7 @@ type CreateDraftVersionParams struct {
 }
 
 // ── definition_version ──────────────────────────────────────────────────────
-// Inserts version 1 draft. For subsequent versions, use UpsertDraftVersion.
+// Inserts version 1 draft. For subsequent versions, use UpdateDraftRuleTree.
 func (q *Queries) CreateDraftVersion(ctx context.Context, arg CreateDraftVersionParams) (DefinitionVersion, error) {
 	row := q.db.QueryRow(ctx, createDraftVersion,
 		arg.DefinitionID,
@@ -81,79 +97,76 @@ func (q *Queries) CreateDraftVersion(ctx context.Context, arg CreateDraftVersion
 
 const deleteDefinition = `-- name: DeleteDefinition :execrows
 DELETE FROM definition
-WHERE id = $1 AND company_id = $2
+WHERE id = $1
 `
 
-type DeleteDefinitionParams struct {
-	ID        pgtype.UUID `json:"id"`
-	CompanyID string      `json:"company_id"`
-}
-
-func (q *Queries) DeleteDefinition(ctx context.Context, arg DeleteDefinitionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteDefinition, arg.ID, arg.CompanyID)
+func (q *Queries) DeleteDefinition(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteDefinition, id)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
 }
 
-const deleteDefinitionVariables = `-- name: DeleteDefinitionVariables :exec
-DELETE FROM definition_variable WHERE version_id = $1
-`
-
-func (q *Queries) DeleteDefinitionVariables(ctx context.Context, versionID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteDefinitionVariables, versionID)
-	return err
-}
-
 const getDefinitionByID = `-- name: GetDefinitionByID :one
-SELECT id, company_id, key, name, created_at FROM definition
-WHERE id = $1 AND company_id = $2
+SELECT id, key, name, description, company_id, created_at FROM definition
+WHERE id = $1
 `
 
-type GetDefinitionByIDParams struct {
-	ID        pgtype.UUID `json:"id"`
-	CompanyID string      `json:"company_id"`
+type GetDefinitionByIDRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	Key         string             `json:"key"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	CompanyID   string             `json:"company_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
-func (q *Queries) GetDefinitionByID(ctx context.Context, arg GetDefinitionByIDParams) (Definition, error) {
-	row := q.db.QueryRow(ctx, getDefinitionByID, arg.ID, arg.CompanyID)
-	var i Definition
+func (q *Queries) GetDefinitionByID(ctx context.Context, id pgtype.UUID) (GetDefinitionByIDRow, error) {
+	row := q.db.QueryRow(ctx, getDefinitionByID, id)
+	var i GetDefinitionByIDRow
 	err := row.Scan(
 		&i.ID,
-		&i.CompanyID,
 		&i.Key,
 		&i.Name,
+		&i.Description,
+		&i.CompanyID,
 		&i.CreatedAt,
 	)
 	return i, err
 }
 
 const getDefinitionByKey = `-- name: GetDefinitionByKey :one
-SELECT id, company_id, key, name, created_at FROM definition
-WHERE key = $1 AND company_id = $2
+SELECT id, key, name, description, company_id, created_at FROM definition
+WHERE key = $1
 `
 
-type GetDefinitionByKeyParams struct {
-	Key       string `json:"key"`
-	CompanyID string `json:"company_id"`
+type GetDefinitionByKeyRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	Key         string             `json:"key"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	CompanyID   string             `json:"company_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
-func (q *Queries) GetDefinitionByKey(ctx context.Context, arg GetDefinitionByKeyParams) (Definition, error) {
-	row := q.db.QueryRow(ctx, getDefinitionByKey, arg.Key, arg.CompanyID)
-	var i Definition
+func (q *Queries) GetDefinitionByKey(ctx context.Context, key string) (GetDefinitionByKeyRow, error) {
+	row := q.db.QueryRow(ctx, getDefinitionByKey, key)
+	var i GetDefinitionByKeyRow
 	err := row.Scan(
 		&i.ID,
-		&i.CompanyID,
 		&i.Key,
 		&i.Name,
+		&i.Description,
+		&i.CompanyID,
 		&i.CreatedAt,
 	)
 	return i, err
 }
 
 const getDraftVersion = `-- name: GetDraftVersion :one
-SELECT id, definition_id, version, status, rule_tree, referenced_vars, created_at FROM definition_version
+SELECT id, definition_id, version, status, rule_tree, referenced_vars, created_at
+FROM definition_version
 WHERE definition_id = $1 AND status = 'draft'
 `
 
@@ -174,24 +187,20 @@ func (q *Queries) GetDraftVersion(ctx context.Context, definitionID pgtype.UUID)
 }
 
 const getLatestPublishedByKey = `-- name: GetLatestPublishedByKey :one
-SELECT d.id AS def_id, d.key, d.name, d.company_id,
+SELECT d.id AS def_id, d.key, d.name, d.description, d.company_id,
        dv.id AS version_id, dv.version, dv.rule_tree, dv.referenced_vars, dv.status
 FROM definition d
 JOIN definition_version dv ON dv.definition_id = d.id
-WHERE d.key = $1 AND d.company_id = $2 AND dv.status = 'published'
+WHERE d.key = $1 AND dv.status = 'published'
 ORDER BY dv.version DESC
 LIMIT 1
 `
-
-type GetLatestPublishedByKeyParams struct {
-	Key       string `json:"key"`
-	CompanyID string `json:"company_id"`
-}
 
 type GetLatestPublishedByKeyRow struct {
 	DefID          pgtype.UUID `json:"def_id"`
 	Key            string      `json:"key"`
 	Name           string      `json:"name"`
+	Description    string      `json:"description"`
 	CompanyID      string      `json:"company_id"`
 	VersionID      pgtype.UUID `json:"version_id"`
 	Version        int32       `json:"version"`
@@ -201,13 +210,14 @@ type GetLatestPublishedByKeyRow struct {
 }
 
 // Returns both definition + version for the Integration API get/evaluate.
-func (q *Queries) GetLatestPublishedByKey(ctx context.Context, arg GetLatestPublishedByKeyParams) (GetLatestPublishedByKeyRow, error) {
-	row := q.db.QueryRow(ctx, getLatestPublishedByKey, arg.Key, arg.CompanyID)
+func (q *Queries) GetLatestPublishedByKey(ctx context.Context, key string) (GetLatestPublishedByKeyRow, error) {
+	row := q.db.QueryRow(ctx, getLatestPublishedByKey, key)
 	var i GetLatestPublishedByKeyRow
 	err := row.Scan(
 		&i.DefID,
 		&i.Key,
 		&i.Name,
+		&i.Description,
 		&i.CompanyID,
 		&i.VersionID,
 		&i.Version,
@@ -219,21 +229,17 @@ func (q *Queries) GetLatestPublishedByKey(ctx context.Context, arg GetLatestPubl
 }
 
 const getLatestPublishedVersion = `-- name: GetLatestPublishedVersion :one
-SELECT dv.id, dv.definition_id, dv.version, dv.status, dv.rule_tree, dv.referenced_vars, dv.created_at FROM definition_version dv
+SELECT dv.id, dv.definition_id, dv.version, dv.status, dv.rule_tree, dv.referenced_vars, dv.created_at
+FROM definition_version dv
 JOIN definition d ON d.id = dv.definition_id
-WHERE d.key = $1 AND d.company_id = $2 AND dv.status = 'published'
+WHERE d.key = $1 AND dv.status = 'published'
 ORDER BY dv.version DESC
 LIMIT 1
 `
 
-type GetLatestPublishedVersionParams struct {
-	Key       string `json:"key"`
-	CompanyID string `json:"company_id"`
-}
-
 // Returns the highest-version published row for a definition (for evaluate).
-func (q *Queries) GetLatestPublishedVersion(ctx context.Context, arg GetLatestPublishedVersionParams) (DefinitionVersion, error) {
-	row := q.db.QueryRow(ctx, getLatestPublishedVersion, arg.Key, arg.CompanyID)
+func (q *Queries) GetLatestPublishedVersion(ctx context.Context, key string) (DefinitionVersion, error) {
+	row := q.db.QueryRow(ctx, getLatestPublishedVersion, key)
 	var i DefinitionVersion
 	err := row.Scan(
 		&i.ID,
@@ -262,7 +268,8 @@ func (q *Queries) GetNextVersionNumber(ctx context.Context, definitionID pgtype.
 }
 
 const getVersionByID = `-- name: GetVersionByID :one
-SELECT id, definition_id, version, status, rule_tree, referenced_vars, created_at FROM definition_version
+SELECT id, definition_id, version, status, rule_tree, referenced_vars, created_at
+FROM definition_version
 WHERE id = $1
 `
 
@@ -281,44 +288,35 @@ func (q *Queries) GetVersionByID(ctx context.Context, id pgtype.UUID) (Definitio
 	return i, err
 }
 
-const insertDefinitionVariable = `-- name: InsertDefinitionVariable :exec
-
-INSERT INTO definition_variable (version_id, variable_id)
-VALUES ($1, $2)
-ON CONFLICT DO NOTHING
-`
-
-type InsertDefinitionVariableParams struct {
-	VersionID  pgtype.UUID `json:"version_id"`
-	VariableID pgtype.UUID `json:"variable_id"`
-}
-
-// ── definition_variable (variable registry for a version) ───────────────────
-func (q *Queries) InsertDefinitionVariable(ctx context.Context, arg InsertDefinitionVariableParams) error {
-	_, err := q.db.Exec(ctx, insertDefinitionVariable, arg.VersionID, arg.VariableID)
-	return err
-}
-
-const listDefinitionsByCompany = `-- name: ListDefinitionsByCompany :many
-SELECT id, company_id, key, name, created_at FROM definition
-WHERE company_id = $1
+const listDefinitions = `-- name: ListDefinitions :many
+SELECT id, key, name, description, company_id, created_at FROM definition
 ORDER BY created_at DESC
 `
 
-func (q *Queries) ListDefinitionsByCompany(ctx context.Context, companyID string) ([]Definition, error) {
-	rows, err := q.db.Query(ctx, listDefinitionsByCompany, companyID)
+type ListDefinitionsRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	Key         string             `json:"key"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	CompanyID   string             `json:"company_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) ListDefinitions(ctx context.Context) ([]ListDefinitionsRow, error) {
+	rows, err := q.db.Query(ctx, listDefinitions)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Definition{}
+	items := []ListDefinitionsRow{}
 	for rows.Next() {
-		var i Definition
+		var i ListDefinitionsRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.CompanyID,
 			&i.Key,
 			&i.Name,
+			&i.Description,
+			&i.CompanyID,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -331,94 +329,42 @@ func (q *Queries) ListDefinitionsByCompany(ctx context.Context, companyID string
 	return items, nil
 }
 
-const listPublishedRulesByCompany = `-- name: ListPublishedRulesByCompany :many
-SELECT d.key, d.name, dv.version, dv.id AS version_id
+const listPublishedRules = `-- name: ListPublishedRules :many
+SELECT d.key, d.name, d.description, d.company_id, dv.version, dv.id AS version_id, d.id AS def_id
 FROM definition d
 JOIN definition_version dv ON dv.definition_id = d.id
-WHERE d.company_id = $1 AND dv.status = 'published'
+WHERE dv.status = 'published'
 ORDER BY dv.version DESC
 `
 
-type ListPublishedRulesByCompanyRow struct {
-	Key       string      `json:"key"`
-	Name      string      `json:"name"`
-	Version   int32       `json:"version"`
-	VersionID pgtype.UUID `json:"version_id"`
+type ListPublishedRulesRow struct {
+	Key         string      `json:"key"`
+	Name        string      `json:"name"`
+	Description string      `json:"description"`
+	CompanyID   string      `json:"company_id"`
+	Version     int32       `json:"version"`
+	VersionID   pgtype.UUID `json:"version_id"`
+	DefID       pgtype.UUID `json:"def_id"`
 }
 
 // Used by the Integration API list endpoint.
-func (q *Queries) ListPublishedRulesByCompany(ctx context.Context, companyID string) ([]ListPublishedRulesByCompanyRow, error) {
-	rows, err := q.db.Query(ctx, listPublishedRulesByCompany, companyID)
+func (q *Queries) ListPublishedRules(ctx context.Context) ([]ListPublishedRulesRow, error) {
+	rows, err := q.db.Query(ctx, listPublishedRules)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListPublishedRulesByCompanyRow{}
+	items := []ListPublishedRulesRow{}
 	for rows.Next() {
-		var i ListPublishedRulesByCompanyRow
+		var i ListPublishedRulesRow
 		if err := rows.Scan(
 			&i.Key,
 			&i.Name,
+			&i.Description,
+			&i.CompanyID,
 			&i.Version,
 			&i.VersionID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listVariablesForVersion = `-- name: ListVariablesForVersion :many
-SELECT v.id, v.company_id, v.key, v.name, v.value_type, v.required, v.default_value, v.is_enum, v.created_at, vo.option_key, vo.option_value, vo.sort_order AS opt_sort
-FROM definition_variable dv
-JOIN variable v ON v.id = dv.variable_id
-LEFT JOIN variable_option vo ON vo.variable_id = v.id
-WHERE dv.version_id = $1
-ORDER BY v.key, vo.sort_order
-`
-
-type ListVariablesForVersionRow struct {
-	ID           pgtype.UUID        `json:"id"`
-	CompanyID    string             `json:"company_id"`
-	Key          string             `json:"key"`
-	Name         string             `json:"name"`
-	ValueType    string             `json:"value_type"`
-	Required     bool               `json:"required"`
-	DefaultValue []byte             `json:"default_value"`
-	IsEnum       bool               `json:"is_enum"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	OptionKey    pgtype.Text        `json:"option_key"`
-	OptionValue  []byte             `json:"option_value"`
-	OptSort      pgtype.Int4        `json:"opt_sort"`
-}
-
-// Returns the full variable + options for every variable registered to a version.
-func (q *Queries) ListVariablesForVersion(ctx context.Context, versionID pgtype.UUID) ([]ListVariablesForVersionRow, error) {
-	rows, err := q.db.Query(ctx, listVariablesForVersion, versionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListVariablesForVersionRow{}
-	for rows.Next() {
-		var i ListVariablesForVersionRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.CompanyID,
-			&i.Key,
-			&i.Name,
-			&i.ValueType,
-			&i.Required,
-			&i.DefaultValue,
-			&i.IsEnum,
-			&i.CreatedAt,
-			&i.OptionKey,
-			&i.OptionValue,
-			&i.OptSort,
+			&i.DefID,
 		); err != nil {
 			return nil, err
 		}
@@ -431,7 +377,8 @@ func (q *Queries) ListVariablesForVersion(ctx context.Context, versionID pgtype.
 }
 
 const listVersionsByDefinition = `-- name: ListVersionsByDefinition :many
-SELECT id, definition_id, version, status, rule_tree, referenced_vars, created_at FROM definition_version
+SELECT id, definition_id, version, status, rule_tree, referenced_vars, created_at
+FROM definition_version
 WHERE definition_id = $1
 ORDER BY version DESC
 `
@@ -488,27 +435,45 @@ func (q *Queries) PublishDraftVersion(ctx context.Context, id pgtype.UUID) (Defi
 	return i, err
 }
 
-const updateDefinitionName = `-- name: UpdateDefinitionName :one
+const updateDefinitionInfo = `-- name: UpdateDefinitionInfo :one
 UPDATE definition
-SET name = $3
-WHERE id = $1 AND company_id = $2
-RETURNING id, company_id, key, name, created_at
+SET name = $2,
+    description = $3,
+    company_id = $4
+WHERE id = $1
+RETURNING id, key, name, description, company_id, created_at
 `
 
-type UpdateDefinitionNameParams struct {
-	ID        pgtype.UUID `json:"id"`
-	CompanyID string      `json:"company_id"`
-	Name      string      `json:"name"`
+type UpdateDefinitionInfoParams struct {
+	ID          pgtype.UUID `json:"id"`
+	Name        string      `json:"name"`
+	Description string      `json:"description"`
+	CompanyID   string      `json:"company_id"`
 }
 
-func (q *Queries) UpdateDefinitionName(ctx context.Context, arg UpdateDefinitionNameParams) (Definition, error) {
-	row := q.db.QueryRow(ctx, updateDefinitionName, arg.ID, arg.CompanyID, arg.Name)
-	var i Definition
+type UpdateDefinitionInfoRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	Key         string             `json:"key"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	CompanyID   string             `json:"company_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) UpdateDefinitionInfo(ctx context.Context, arg UpdateDefinitionInfoParams) (UpdateDefinitionInfoRow, error) {
+	row := q.db.QueryRow(ctx, updateDefinitionInfo,
+		arg.ID,
+		arg.Name,
+		arg.Description,
+		arg.CompanyID,
+	)
+	var i UpdateDefinitionInfoRow
 	err := row.Scan(
 		&i.ID,
-		&i.CompanyID,
 		&i.Key,
 		&i.Name,
+		&i.Description,
+		&i.CompanyID,
 		&i.CreatedAt,
 	)
 	return i, err

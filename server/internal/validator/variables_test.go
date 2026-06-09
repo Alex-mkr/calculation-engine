@@ -47,10 +47,10 @@ func TestValidateCreate_Positive(t *testing.T) {
 			},
 		},
 		{
-			name: "array_string variable",
+			name: "array_string variable with elements",
 			req: validator.CreateRequest{
 				Key: "tags", Name: "Tags", Type: domain.VarTypeArrayString,
-				Required: false,
+				Required: false, Elements: []string{"flood", "fire", "wind"},
 			},
 		},
 		{
@@ -84,6 +84,7 @@ func TestValidateCreate_Positive(t *testing.T) {
 					{Key: "Gold tags", Value: []any{"gold", "vip"}},
 					{Key: "Bronze tags", Value: []any{"bronze"}},
 				},
+				Elements: []string{"gold", "vip", "bronze"},
 			},
 		},
 		{
@@ -345,6 +346,80 @@ func TestValidateCreate_Negative(t *testing.T) {
 			},
 			wantCode: validator.CodeInvalidFieldKey, wantPath: "fields[0].key",
 		},
+		// ── description ────────────────────────────────────────────────────────
+		{
+			name: "description over 2000 chars",
+			req: validator.CreateRequest{
+				Key: "tier", Name: "n", Type: domain.VarTypeString,
+				Description: strings.Repeat("x", 2001),
+			},
+			wantCode: validator.CodeInvalidDescription, wantPath: "description",
+		},
+		// ── elements ───────────────────────────────────────────────────────────
+		{
+			name: "array_string missing elements",
+			req: validator.CreateRequest{
+				Key: "tags", Name: "n", Type: domain.VarTypeArrayString,
+			},
+			wantCode: validator.CodeMissingElements, wantPath: "elements",
+		},
+		{
+			name: "array_string empty elements slice",
+			req: validator.CreateRequest{
+				Key: "tags", Name: "n", Type: domain.VarTypeArrayString,
+				Elements: []string{},
+			},
+			wantCode: validator.CodeMissingElements, wantPath: "elements",
+		},
+		{
+			name: "array_string element empty string",
+			req: validator.CreateRequest{
+				Key: "tags", Name: "n", Type: domain.VarTypeArrayString,
+				Elements: []string{"flood", ""},
+			},
+			wantCode: validator.CodeInvalidElement, wantPath: "elements[1]",
+		},
+		{
+			name: "array_string element whitespace-only",
+			req: validator.CreateRequest{
+				Key: "tags", Name: "n", Type: domain.VarTypeArrayString,
+				Elements: []string{"flood", "   "},
+			},
+			wantCode: validator.CodeInvalidElement, wantPath: "elements[1]",
+		},
+		{
+			name: "array_string duplicate elements",
+			req: validator.CreateRequest{
+				Key: "tags", Name: "n", Type: domain.VarTypeArrayString,
+				Elements: []string{"flood", "fire", "flood"},
+			},
+			wantCode: validator.CodeDuplicateElement, wantPath: "elements[2]",
+		},
+		{
+			name: "elements not allowed on non-array_string (string type)",
+			req: validator.CreateRequest{
+				Key: "tier", Name: "n", Type: domain.VarTypeString,
+				Elements: []string{"a", "b"},
+			},
+			wantCode: validator.CodeElementsNotAllowed, wantPath: "elements",
+		},
+		{
+			name: "elements not allowed on float type",
+			req: validator.CreateRequest{
+				Key: "rate", Name: "n", Type: domain.VarTypeFloat,
+				Elements: []string{"1.0"},
+			},
+			wantCode: validator.CodeElementsNotAllowed, wantPath: "elements",
+		},
+		{
+			name: "elements not allowed on record_list type",
+			req: validator.CreateRequest{
+				Key: "rl", Name: "n", Type: domain.VarTypeRecordList,
+				Fields:   []validator.FieldDTO{{Key: "amount", Type: domain.VarTypeFloat}},
+				Elements: []string{"a"},
+			},
+			wantCode: validator.CodeElementsNotAllowed, wantPath: "elements",
+		},
 	}
 
 	for _, tc := range tests {
@@ -423,13 +498,20 @@ func TestValidateCreate_Edge(t *testing.T) {
 	})
 
 	t.Run("default explicit null is accepted on non-record_list", func(t *testing.T) {
-		for _, vt := range []domain.VarType{domain.VarTypeString, domain.VarTypeFloat, domain.VarTypeArrayString} {
+		for _, vt := range []domain.VarType{domain.VarTypeString, domain.VarTypeFloat} {
 			req := validator.CreateRequest{
 				Key: "v", Name: "n", Type: vt,
 				Default: nil, DefaultPresent: true,
 			}
 			assert.Empty(t, validator.ValidateCreate(&req), "type=%s", vt)
 		}
+		// array_string also accepts explicit null default, but requires elements.
+		reqArr := validator.CreateRequest{
+			Key: "v", Name: "n", Type: domain.VarTypeArrayString,
+			Default: nil, DefaultPresent: true,
+			Elements: []string{"a", "b"},
+		}
+		assert.Empty(t, validator.ValidateCreate(&reqArr), "type=array_string")
 	})
 
 	t.Run("float default as JSON-decoded float64 accepted (both whole and fractional)", func(t *testing.T) {
@@ -442,10 +524,11 @@ func TestValidateCreate_Edge(t *testing.T) {
 		}
 	})
 
-	t.Run("array_string default empty list accepted", func(t *testing.T) {
+	t.Run("array_string default empty list accepted, elements required", func(t *testing.T) {
 		req := validator.CreateRequest{
 			Key: "tags", Name: "n", Type: domain.VarTypeArrayString,
 			Default: []any{}, DefaultPresent: true,
+			Elements: []string{"a", "b"},
 		}
 		assert.Empty(t, validator.ValidateCreate(&req))
 	})
@@ -459,6 +542,94 @@ func TestValidateCreate_Edge(t *testing.T) {
 		assert.True(t, containsCode(errs, validator.CodeInvalidName))
 		assert.True(t, containsCode(errs, validator.CodeInvalidType))
 		assert.GreaterOrEqual(t, len(errs), 3)
+	})
+
+	// ── description edge cases ─────────────────────────────────────────────
+
+	t.Run("description empty string is accepted", func(t *testing.T) {
+		req := validator.CreateRequest{
+			Key: "tier", Name: "n", Type: domain.VarTypeString,
+			Description: "",
+		}
+		assert.Empty(t, validator.ValidateCreate(&req))
+	})
+
+	t.Run("description exactly 2000 chars is accepted", func(t *testing.T) {
+		req := validator.CreateRequest{
+			Key: "tier", Name: "n", Type: domain.VarTypeString,
+			Description: strings.Repeat("x", 2000),
+		}
+		assert.Empty(t, validator.ValidateCreate(&req))
+	})
+
+	t.Run("description 2001 chars is rejected", func(t *testing.T) {
+		req := validator.CreateRequest{
+			Key: "tier", Name: "n", Type: domain.VarTypeString,
+			Description: strings.Repeat("x", 2001),
+		}
+		errs := validator.ValidateCreate(&req)
+		assert.True(t, containsCode(errs, validator.CodeInvalidDescription))
+	})
+
+	t.Run("description unicode counts runes not bytes", func(t *testing.T) {
+		// 2000 multibyte runes — must be valid.
+		req := validator.CreateRequest{
+			Key: "tier", Name: "n", Type: domain.VarTypeString,
+			Description: strings.Repeat("こ", 2000),
+		}
+		assert.Empty(t, validator.ValidateCreate(&req))
+	})
+
+	// ── elements edge cases ────────────────────────────────────────────────
+
+	t.Run("single element is accepted for array_string", func(t *testing.T) {
+		req := validator.CreateRequest{
+			Key: "tags", Name: "n", Type: domain.VarTypeArrayString,
+			Elements: []string{"flood"},
+		}
+		assert.Empty(t, validator.ValidateCreate(&req))
+	})
+
+	t.Run("many elements are accepted for array_string", func(t *testing.T) {
+		els := make([]string, 100)
+		for i := range els {
+			els[i] = "el_" + intToStr(i)
+		}
+		req := validator.CreateRequest{
+			Key: "tags", Name: "n", Type: domain.VarTypeArrayString,
+			Elements: els,
+		}
+		assert.Empty(t, validator.ValidateCreate(&req))
+	})
+
+	t.Run("update preserves element requirement for array_string", func(t *testing.T) {
+		existing := &domain.VariableDef{Key: "tags", Name: "Tags", Type: domain.VarTypeArrayString}
+		req := &validator.UpdateRequest{
+			Name:     "Tags Updated",
+			Elements: []string{}, // empty — should fail
+		}
+		errs := validator.ValidateUpdate(req, existing)
+		assert.True(t, containsCode(errs, validator.CodeMissingElements))
+	})
+
+	t.Run("update accepts valid elements for array_string", func(t *testing.T) {
+		existing := &domain.VariableDef{Key: "tags", Name: "Tags", Type: domain.VarTypeArrayString}
+		req := &validator.UpdateRequest{
+			Name:     "Tags Updated",
+			Elements: []string{"flood", "fire"},
+		}
+		errs := validator.ValidateUpdate(req, existing)
+		assert.Empty(t, errs)
+	})
+
+	t.Run("update rejects elements on non-array_string", func(t *testing.T) {
+		existing := &domain.VariableDef{Key: "tier", Name: "Tier", Type: domain.VarTypeString}
+		req := &validator.UpdateRequest{
+			Name:     "Tier",
+			Elements: []string{"a"},
+		}
+		errs := validator.ValidateUpdate(req, existing)
+		assert.True(t, containsCode(errs, validator.CodeElementsNotAllowed))
 	})
 }
 

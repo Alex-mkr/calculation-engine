@@ -27,7 +27,7 @@ import (
 	"github.com/mekari/calculation-engine/server/internal/api/integration"
 	appconfig "github.com/mekari/calculation-engine/server/internal/config"
 	"github.com/mekari/calculation-engine/server/internal/db"
-	"github.com/mekari/calculation-engine/server/internal/observability"
+	"github.com/mekari/calculation-engine/server/internal/utils"
 )
 
 func main() {
@@ -43,7 +43,7 @@ func run() error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	logger := observability.NewLogger(cfg.Env, cfg.LogLevel)
+	logger := utils.NewLogger(cfg.Env, cfg.LogLevel)
 	slog.SetDefault(logger)
 
 	// Build the pgx pool up front so boot fails fast on bad creds. The pool is
@@ -60,7 +60,7 @@ func run() error {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
-	r.Use(observability.SlogRequestLogger(logger))
+	r.Use(utils.SlogRequestLogger(logger))
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(cfg.HTTPRequestTimeout))
 

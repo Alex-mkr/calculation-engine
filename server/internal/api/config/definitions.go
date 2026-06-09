@@ -4,20 +4,16 @@ package config
 //
 // Endpoints (§14.1):
 //   POST   /v1/definitions                      create
-//   GET    /v1/definitions                      list (all definitions for company)
+//   GET    /v1/definitions                      list all definitions
 //   GET    /v1/definitions/{id}                 get + draft version
 //   PUT    /v1/definitions/{id}/draft           update draft rule tree
 //   POST   /v1/definitions/{id}/validate        validate tree without saving
 //   POST   /v1/definitions/{id}/publish         validate + publish → immutable version
 //
 // Domain rules enforced here:
-//   - company_id comes from context (tenancy.CompanyIDFrom) — never from body.
-//   - Published versions are never updated (PublishDraftVersion changes status only;
-//     handler refuses any PUT on a published version).
-//   - Variable registry is always looked up from the DB (ListVariablesForVersion)
-//     before validating the rule tree.
-//   - Variables listed in the request body are validated to exist in the company's
-//     variable table before being linked to the draft.
+//   - Published versions are never updated (PublishDraftVersion changes status only).
+//   - Variable registry is loaded via ListVariablesByDefinitionWithOptions.
+//   - The definition_variable join table is gone; variables carry definition_id FK.
 
 import (
 	"encoding/json"
@@ -36,35 +32,31 @@ import (
 	"github.com/mekari/calculation-engine/server/internal/db"
 	"github.com/mekari/calculation-engine/server/internal/db/gen"
 	"github.com/mekari/calculation-engine/server/internal/domain"
-	"github.com/mekari/calculation-engine/server/internal/tenancy"
 	"github.com/mekari/calculation-engine/server/internal/validator"
 )
 
-// defKeyRegex is the same pattern as validator.keyRegex — duplicated here to
-// keep api/config independent from the validator's unexported symbol.
+// defKeyRegex validates a definition key: snake_case, max 63 chars.
 var defKeyRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 
 // ─── DTOs ─────────────────────────────────────────────────────────────────────
 
 // CreateDefinitionRequest is the wire-level shape for POST /v1/definitions.
 type CreateDefinitionRequest struct {
-	Key  string `json:"key"`
-	Name string `json:"name"`
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	CompanyID   string `json:"companyId"`
 }
 
 // UpdateDraftRequest is the wire-level shape for PUT /v1/definitions/{id}/draft.
-// It carries the full new rule tree and the list of variable IDs that the tree references.
-// Variable IDs are UUID strings. The handler verifies they all belong to the caller's company.
+// The rule tree is validated against the definition's own variables (loaded from DB).
 type UpdateDraftRequest struct {
-	RuleTree    json.RawMessage `json:"ruleTree"`
-	VariableIDs []string        `json:"variableIds"`
+	RuleTree json.RawMessage `json:"ruleTree"`
 }
 
 // ValidateRequest is the wire-level shape for POST /v1/definitions/{id}/validate.
-// Same shape as UpdateDraftRequest — validate-only, no writes.
 type ValidateRequest struct {
-	RuleTree    json.RawMessage `json:"ruleTree"`
-	VariableIDs []string        `json:"variableIds"`
+	RuleTree json.RawMessage `json:"ruleTree"`
 }
 
 // ─── Response types ───────────────────────────────────────────────────────────
@@ -72,20 +64,24 @@ type ValidateRequest struct {
 // DefinitionResponse is the top-level response for GET /definitions/{id} and
 // POST /definitions.
 type DefinitionResponse struct {
-	ID        string            `json:"id"`
-	Key       string            `json:"key"`
-	Name      string            `json:"name"`
-	CreatedAt string            `json:"createdAt"`
-	Draft     *VersionResponse  `json:"draft"`
-	Versions  []VersionResponse `json:"versions"`
+	ID          string            `json:"id"`
+	Key         string            `json:"key"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	CompanyID   string            `json:"companyId"`
+	CreatedAt   string            `json:"createdAt"`
+	Draft       *VersionResponse  `json:"draft"`
+	Versions    []VersionResponse `json:"versions"`
 }
 
 // DefinitionSummary is used in the list endpoint.
 type DefinitionSummary struct {
-	ID        string `json:"id"`
-	Key       string `json:"key"`
-	Name      string `json:"name"`
-	CreatedAt string `json:"createdAt"`
+	ID          string `json:"id"`
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	CompanyID   string `json:"companyId"`
+	CreatedAt   string `json:"createdAt"`
 }
 
 // VersionResponse represents one definition_version row.
@@ -121,7 +117,7 @@ func NewDefinitionsHandler(database *db.DB) *DefinitionsHandler {
 	return &DefinitionsHandler{DB: database}
 }
 
-// Mount registers the /definitions routes on the given router.
+// Mount registers all definition routes (and the nested variables routes).
 func (h *DefinitionsHandler) Mount(r chi.Router) {
 	r.Post("/definitions", h.create)
 	r.Get("/definitions", h.list)
@@ -129,17 +125,14 @@ func (h *DefinitionsHandler) Mount(r chi.Router) {
 	r.Put("/definitions/{id}/draft", h.updateDraft)
 	r.Post("/definitions/{id}/validate", h.validateTree)
 	r.Post("/definitions/{id}/publish", h.publish)
+
+	// Variables nested under their definition.
+	NewVariablesHandler(h.DB).Mount(r)
 }
 
 // ─── create ───────────────────────────────────────────────────────────────────
 
 func (h *DefinitionsHandler) create(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
 	var req CreateDefinitionRequest
 	if err := decodeDefJSON(r.Body, &req); err != nil {
 		api.WriteBadJSON(w, "request body is not valid JSON")
@@ -167,15 +160,41 @@ func (h *DefinitionsHandler) create(w http.ResponseWriter, r *http.Request) {
 			Message: "Name is required (1–200 characters).",
 		})
 	}
+	if len([]rune(req.Description)) > 2000 {
+		fieldErrs = append(fieldErrs, api.FieldError{
+			Path:    "description",
+			Code:    "INVALID_VALUE",
+			Message: fmt.Sprintf("Description is %d characters; maximum is 2000.", len([]rune(req.Description))),
+		})
+	}
+	if len([]rune(req.CompanyID)) > 200 {
+		fieldErrs = append(fieldErrs, api.FieldError{
+			Path:    "companyId",
+			Code:    "INVALID_VALUE",
+			Message: fmt.Sprintf("companyId is %d characters; maximum is 200.", len([]rune(req.CompanyID))),
+		})
+	}
+	// Reject control characters in companyId (printable text only).
+	for _, r := range req.CompanyID {
+		if r < 32 && r != '\t' {
+			fieldErrs = append(fieldErrs, api.FieldError{
+				Path:    "companyId",
+				Code:    "INVALID_VALUE",
+				Message: "companyId must contain only printable text characters.",
+			})
+			break
+		}
+	}
 	if len(fieldErrs) > 0 {
 		api.WriteValidationFailed(w, fieldErrs)
 		return
 	}
 
 	def, err := h.DB.Q.CreateDefinition(r.Context(), gen.CreateDefinitionParams{
-		CompanyID: companyID,
-		Key:       req.Key,
-		Name:      req.Name,
+		Key:         req.Key,
+		Name:        req.Name,
+		Description: req.Description,
+		CompanyID:   req.CompanyID,
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -187,25 +206,21 @@ func (h *DefinitionsHandler) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	api.WriteJSON(w, http.StatusCreated, DefinitionResponse{
-		ID:        uuidString(def.ID),
-		Key:       def.Key,
-		Name:      def.Name,
-		CreatedAt: createdAtString(def.CreatedAt),
-		Draft:     nil,
-		Versions:  []VersionResponse{},
+		ID:          uuidString(def.ID),
+		Key:         def.Key,
+		Name:        def.Name,
+		Description: def.Description,
+		CompanyID:   def.CompanyID,
+		CreatedAt:   createdAtString(def.CreatedAt),
+		Draft:       nil,
+		Versions:    []VersionResponse{},
 	})
 }
 
 // ─── list ─────────────────────────────────────────────────────────────────────
 
 func (h *DefinitionsHandler) list(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	defs, err := h.DB.Q.ListDefinitionsByCompany(r.Context(), companyID)
+	defs, err := h.DB.Q.ListDefinitions(r.Context())
 	if err != nil {
 		api.WriteInternal(w, err)
 		return
@@ -214,10 +229,12 @@ func (h *DefinitionsHandler) list(w http.ResponseWriter, r *http.Request) {
 	summaries := make([]DefinitionSummary, len(defs))
 	for i, d := range defs {
 		summaries[i] = DefinitionSummary{
-			ID:        uuidString(d.ID),
-			Key:       d.Key,
-			Name:      d.Name,
-			CreatedAt: createdAtString(d.CreatedAt),
+			ID:          uuidString(d.ID),
+			Key:         d.Key,
+			Name:        d.Name,
+			Description: d.Description,
+			CompanyID:   d.CompanyID,
+			CreatedAt:   createdAtString(d.CreatedAt),
 		}
 	}
 	api.WriteJSON(w, http.StatusOK, DefinitionsListResponse{Definitions: summaries})
@@ -226,22 +243,13 @@ func (h *DefinitionsHandler) list(w http.ResponseWriter, r *http.Request) {
 // ─── get ──────────────────────────────────────────────────────────────────────
 
 func (h *DefinitionsHandler) get(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
 	defID, ok := parseUUIDParam(r, "id")
 	if !ok {
 		api.WriteNotFound(w, "definition not found")
 		return
 	}
 
-	def, err := h.DB.Q.GetDefinitionByID(r.Context(), gen.GetDefinitionByIDParams{
-		ID:        defID,
-		CompanyID: companyID,
-	})
+	def, err := h.DB.Q.GetDefinitionByID(r.Context(), defID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			api.WriteNotFound(w, "definition not found")
@@ -269,347 +277,30 @@ func (h *DefinitionsHandler) get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	api.WriteJSON(w, http.StatusOK, DefinitionResponse{
-		ID:        uuidString(def.ID),
-		Key:       def.Key,
-		Name:      def.Name,
-		CreatedAt: createdAtString(def.CreatedAt),
-		Draft:     draft,
-		Versions:  versionResponses,
+		ID:          uuidString(def.ID),
+		Key:         def.Key,
+		Name:        def.Name,
+		Description: def.Description,
+		CompanyID:   def.CompanyID,
+		CreatedAt:   createdAtString(def.CreatedAt),
+		Draft:       draft,
+		Versions:    versionResponses,
 	})
 }
 
-// ─── updateDraft ──────────────────────────────────────────────────────────────
+// ─── shared helpers ──────────────────────────────────────────────────────────
 
-func (h *DefinitionsHandler) updateDraft(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
+// loadDefinitionVariables loads a definition's variables and builds a registry.
+func (h *DefinitionsHandler) loadDefinitionVariables(r *http.Request, defID pgtype.UUID) ([]domain.VariableDef, error) {
+	rows, err := h.DB.Q.ListVariablesByDefinitionWithOptions(r.Context(), defID)
 	if err != nil {
-		api.WriteInternal(w, err)
-		return
+		return nil, err
 	}
-
-	defID, ok := parseUUIDParam(r, "id")
-	if !ok {
-		api.WriteNotFound(w, "definition not found")
-		return
-	}
-
-	def, err := h.DB.Q.GetDefinitionByID(r.Context(), gen.GetDefinitionByIDParams{
-		ID:        defID,
-		CompanyID: companyID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			api.WriteNotFound(w, "definition not found")
-			return
-		}
-		api.WriteInternal(w, err)
-		return
-	}
-
-	var req UpdateDraftRequest
-	if err := decodeDefJSON(r.Body, &req); err != nil {
-		api.WriteBadJSON(w, "request body is not valid JSON")
-		return
-	}
-	if len(req.RuleTree) == 0 || string(req.RuleTree) == "null" {
-		api.WriteValidationFailed(w, []api.FieldError{{Path: "ruleTree", Code: "MISSING_FIELD", Message: "ruleTree is required"}})
-		return
-	}
-
-	var rootNode domain.RuleNode
-	if err := json.Unmarshal(req.RuleTree, &rootNode); err != nil {
-		api.WriteValidationFailed(w, []api.FieldError{{Path: "ruleTree", Code: "INVALID_JSON", Message: "ruleTree is not valid JSON"}})
-		return
-	}
-
-	varDefs, fieldErrs := h.resolveVariables(r, companyID, req.VariableIDs)
-	if len(fieldErrs) > 0 {
-		api.WriteValidationFailed(w, fieldErrs)
-		return
-	}
-	registry := validator.BuildRegistry(varDefs)
-
-	treeErrs := validator.ValidateRuleTree(&rootNode, registry)
-	if len(treeErrs) > 0 {
-		api.WriteValidationFailed(w, defValidatorToAPIErrors(treeErrs))
-		return
-	}
-
-	referencedVars := validator.ExtractReferencedVars(&rootNode)
-
-	tx, err := h.DB.Pool.Begin(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-	defer func() { _ = tx.Rollback(r.Context()) }()
-	qtx := h.DB.Q.WithTx(tx)
-
-	draftVer, err := qtx.GetDraftVersion(r.Context(), def.ID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		nextVer, err2 := qtx.GetNextVersionNumber(r.Context(), def.ID)
-		if err2 != nil {
-			api.WriteInternal(w, err2)
-			return
-		}
-		draftVer, err = qtx.CreateDraftVersion(r.Context(), gen.CreateDraftVersionParams{
-			DefinitionID:   def.ID,
-			Version:        nextVer,
-			RuleTree:       req.RuleTree,
-			ReferencedVars: referencedVars,
-		})
-		if err != nil {
-			api.WriteInternal(w, err)
-			return
-		}
-	} else if err != nil {
-		api.WriteInternal(w, err)
-		return
-	} else {
-		draftVer, err = qtx.UpdateDraftRuleTree(r.Context(), gen.UpdateDraftRuleTreeParams{
-			ID:             draftVer.ID,
-			RuleTree:       req.RuleTree,
-			ReferencedVars: referencedVars,
-		})
-		if err != nil {
-			api.WriteInternal(w, err)
-			return
-		}
-	}
-
-	if err := qtx.DeleteDefinitionVariables(r.Context(), draftVer.ID); err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-	for _, vd := range varDefs {
-		varUUID, ok2 := scanUUID(vd.ID)
-		if !ok2 {
-			// This should never happen — the ID was stored in the DB on creation.
-			api.WriteInternal(w, errors.New("invalid UUID stored for variable: "+vd.ID))
-			return
-		}
-		if err := qtx.InsertDefinitionVariable(r.Context(), gen.InsertDefinitionVariableParams{
-			VersionID:  draftVer.ID,
-			VariableID: varUUID,
-		}); err != nil {
-			api.WriteInternal(w, err)
-			return
-		}
-	}
-
-	if err := tx.Commit(r.Context()); err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	api.WriteJSON(w, http.StatusOK, versionToResponse(draftVer))
+	return rowsToVariableDefsFromOptions(rows), nil
 }
 
-// ─── validateTree ─────────────────────────────────────────────────────────────
-
-func (h *DefinitionsHandler) validateTree(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	defID, ok := parseUUIDParam(r, "id")
-	if !ok {
-		api.WriteNotFound(w, "definition not found")
-		return
-	}
-
-	if _, err := h.DB.Q.GetDefinitionByID(r.Context(), gen.GetDefinitionByIDParams{
-		ID:        defID,
-		CompanyID: companyID,
-	}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			api.WriteNotFound(w, "definition not found")
-			return
-		}
-		api.WriteInternal(w, err)
-		return
-	}
-
-	var req ValidateRequest
-	if err := decodeDefJSON(r.Body, &req); err != nil {
-		api.WriteBadJSON(w, "request body is not valid JSON")
-		return
-	}
-	if len(req.RuleTree) == 0 || string(req.RuleTree) == "null" {
-		api.WriteJSON(w, http.StatusOK, ValidateResponse{
-			Valid:  false,
-			Errors: []api.FieldError{{Path: "ruleTree", Code: "MISSING_FIELD", Message: "ruleTree is required"}},
-		})
-		return
-	}
-
-	var rootNode domain.RuleNode
-	if err := json.Unmarshal(req.RuleTree, &rootNode); err != nil {
-		api.WriteJSON(w, http.StatusOK, ValidateResponse{
-			Valid:  false,
-			Errors: []api.FieldError{{Path: "ruleTree", Code: "INVALID_JSON", Message: "ruleTree is not valid JSON"}},
-		})
-		return
-	}
-
-	varDefs, fieldErrs := h.resolveVariables(r, companyID, req.VariableIDs)
-	if len(fieldErrs) > 0 {
-		api.WriteJSON(w, http.StatusOK, ValidateResponse{Valid: false, Errors: fieldErrs})
-		return
-	}
-	registry := validator.BuildRegistry(varDefs)
-
-	treeErrs := validator.ValidateRuleTree(&rootNode, registry)
-	if len(treeErrs) > 0 {
-		api.WriteJSON(w, http.StatusOK, ValidateResponse{
-			Valid:  false,
-			Errors: defValidatorToAPIErrors(treeErrs),
-		})
-		return
-	}
-
-	api.WriteJSON(w, http.StatusOK, ValidateResponse{Valid: true})
-}
-
-// ─── publish ──────────────────────────────────────────────────────────────────
-
-func (h *DefinitionsHandler) publish(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	defID, ok := parseUUIDParam(r, "id")
-	if !ok {
-		api.WriteNotFound(w, "definition not found")
-		return
-	}
-
-	def, err := h.DB.Q.GetDefinitionByID(r.Context(), gen.GetDefinitionByIDParams{
-		ID:        defID,
-		CompanyID: companyID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			api.WriteNotFound(w, "definition not found")
-			return
-		}
-		api.WriteInternal(w, err)
-		return
-	}
-
-	draft, err := h.DB.Q.GetDraftVersion(r.Context(), def.ID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		api.WriteError(w, http.StatusConflict, "NO_DRAFT", "no draft version exists to publish", nil)
-		return
-	}
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	varRows, err := h.DB.Q.ListVariablesForVersion(r.Context(), draft.ID)
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-	varDefs := rowsToVariableDefs(varRows)
-	registry := validator.BuildRegistry(varDefs)
-
-	var rootNode domain.RuleNode
-	if err := json.Unmarshal(draft.RuleTree, &rootNode); err != nil {
-		api.WriteValidationFailed(w, []api.FieldError{{Path: "ruleTree", Code: "INVALID_JSON", Message: "draft rule tree is not valid JSON"}})
-		return
-	}
-
-	treeErrs := validator.ValidateRuleTree(&rootNode, registry)
-	if len(treeErrs) > 0 {
-		api.WriteValidationFailed(w, defValidatorToAPIErrors(treeErrs))
-		return
-	}
-
-	// Atomically publish. Returns ErrNoRows if someone else already published.
-	published, err := h.DB.Q.PublishDraftVersion(r.Context(), draft.ID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		api.WriteError(w, http.StatusConflict, "NO_DRAFT", "draft no longer available; publish may have raced", nil)
-		return
-	}
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	api.WriteJSON(w, http.StatusOK, versionToResponse(published))
-}
-
-// ─── helpers ──────────────────────────────────────────────────────────────────
-
-// resolveVariables fetches VariableDef records for the given UUID strings,
-// verifying they all belong to companyID. Returns the defs and any field errors.
-func (h *DefinitionsHandler) resolveVariables(r *http.Request, companyID string, ids []string) ([]domain.VariableDef, []api.FieldError) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	varDefs := make([]domain.VariableDef, 0, len(ids))
-	for i, idStr := range ids {
-		varUUID, ok := scanUUID(idStr)
-		if !ok {
-			return nil, []api.FieldError{{
-				Path:    "variableIds[" + defItoa(i) + "]",
-				Code:    "INVALID_UUID",
-				Message: "not a valid UUID: " + idStr,
-			}}
-		}
-		row, err := h.DB.Q.GetVariableByID(r.Context(), gen.GetVariableByIDParams{
-			ID:        varUUID,
-			CompanyID: companyID,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, []api.FieldError{{
-				Path:    "variableIds[" + defItoa(i) + "]",
-				Code:    validator.CodeUnknownVariable,
-				Message: "variable not found: " + idStr,
-			}}
-		}
-		if err != nil {
-			return nil, []api.FieldError{{
-				Path:    "variableIds[" + defItoa(i) + "]",
-				Code:    api.CodeInternal,
-				Message: "database error looking up variable",
-			}}
-		}
-		varDefs = append(varDefs, varRowToVariableDef(row))
-	}
-	return varDefs, nil
-}
-
-// varRowToVariableDef converts a gen.Variable row into a domain.VariableDef.
-// Options are NOT loaded here — use rowsToVariableDefs for full options.
-func varRowToVariableDef(row gen.Variable) domain.VariableDef {
-	var def any
-	if len(row.DefaultValue) > 0 && string(row.DefaultValue) != "null" {
-		_ = json.Unmarshal(row.DefaultValue, &def)
-	}
-	return domain.VariableDef{
-		ID:             uuidString(row.ID),
-		CompanyID:      row.CompanyID,
-		Key:            row.Key,
-		Name:           row.Name,
-		Type:           domain.VarType(row.ValueType),
-		Required:       row.Required,
-		Default:        def,
-		DefaultPresent: len(row.DefaultValue) > 0,
-		IsEnum:         row.IsEnum,
-	}
-}
-
-// rowsToVariableDefs converts a slice of ListVariablesForVersionRow (variable + options joined)
-// into a slice of domain.VariableDef with options populated. The rows are already
-// sorted by (variable.key, option.sort_order) by the SQL query.
-func rowsToVariableDefs(rows []gen.ListVariablesForVersionRow) []domain.VariableDef {
+// rowsToVariableDefsFromOptions converts ListVariablesByDefinitionWithOptionsRow slice to domain.VariableDef.
+func rowsToVariableDefsFromOptions(rows []gen.ListVariablesByDefinitionWithOptionsRow) []domain.VariableDef {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -626,20 +317,25 @@ func rowsToVariableDefs(rows []gen.ListVariablesForVersionRow) []domain.Variable
 			if len(row.DefaultValue) > 0 && string(row.DefaultValue) != "null" {
 				_ = json.Unmarshal(row.DefaultValue, &def)
 			}
+			var elements []string
+			if len(row.ElementValues) > 0 && string(row.ElementValues) != "null" {
+				_ = json.Unmarshal(row.ElementValues, &elements)
+			}
 			vd := domain.VariableDef{
 				ID:             idStr,
-				CompanyID:      row.CompanyID,
+				DefinitionID:   uuidString(row.DefinitionID),
 				Key:            row.Key,
 				Name:           row.Name,
+				Description:    row.Description,
 				Type:           domain.VarType(row.ValueType),
 				Required:       row.Required,
 				Default:        def,
 				DefaultPresent: len(row.DefaultValue) > 0,
 				IsEnum:         row.IsEnum,
+				Elements:       elements,
 			}
 			cur = &vd
 		}
-		// Append option if present (LEFT JOIN — OptionKey may be null).
 		if row.OptionKey.Valid {
 			var optVal any
 			_ = json.Unmarshal(row.OptionValue, &optVal)
@@ -692,16 +388,38 @@ func createdAtString(ts pgtype.Timestamptz) string {
 	return ts.Time.UTC().Format("2006-01-02T15:04:05.000000Z")
 }
 
-// scanUUID parses a string into a pgtype.UUID. Returns (uuid, true) on success.
-func scanUUID(s string) (pgtype.UUID, bool) {
+// parseUUIDParam reads the named URL param as a UUID.
+func parseUUIDParam(r *http.Request, name string) (pgtype.UUID, bool) {
+	raw := chi.URLParam(r, name)
 	var u pgtype.UUID
-	if err := u.Scan(s); err != nil {
-		return pgtype.UUID{}, false
+	if err := u.Scan(raw); err != nil {
+		return u, false
 	}
 	if !u.Valid {
-		return pgtype.UUID{}, false
+		return u, false
 	}
 	return u, true
+}
+
+// uuidString converts a pgtype.UUID to its standard hyphenated hex string.
+func uuidString(u pgtype.UUID) string {
+	if !u.Valid {
+		return ""
+	}
+	b := u.Bytes
+	const hex = "0123456789abcdef"
+	out := make([]byte, 36)
+	idx := 0
+	for i, x := range b {
+		if i == 4 || i == 6 || i == 8 || i == 10 {
+			out[idx] = '-'
+			idx++
+		}
+		out[idx] = hex[x>>4]
+		out[idx+1] = hex[x&0x0f]
+		idx += 2
+	}
+	return string(out)
 }
 
 // decodeDefJSON decodes JSON from a reader into v.
@@ -709,7 +427,7 @@ func decodeDefJSON(body io.Reader, v any) error {
 	return json.NewDecoder(body).Decode(v)
 }
 
-// defItoa converts an int to its decimal string representation (no strconv import needed).
+// defItoa converts an int to its decimal string representation.
 func defItoa(n int) string {
 	if n == 0 {
 		return "0"
@@ -728,3 +446,6 @@ func defItoa(n int) string {
 	}
 	return string(buf)
 }
+
+// suppress unused import
+var _ = defItoa

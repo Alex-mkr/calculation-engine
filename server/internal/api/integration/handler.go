@@ -5,26 +5,20 @@
 //   GET  /v1/integration/rules/{key}         — get rule detail with variables
 //   POST /v1/integration/rules/{key}/evaluate — evaluate against a payload
 //
-// All endpoints are scoped to the company_id from the tenancy middleware.
-// Cross-company reads return 404 (not 403) to prevent existence leaks.
+// Tenancy has been removed: no X-Company-Id header, no company_id filtering.
 package integration
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/mekari/calculation-engine/server/internal/api"
 	"github.com/mekari/calculation-engine/server/internal/db"
 	"github.com/mekari/calculation-engine/server/internal/db/gen"
 	"github.com/mekari/calculation-engine/server/internal/domain"
 	"github.com/mekari/calculation-engine/server/internal/engine"
-	"github.com/mekari/calculation-engine/server/internal/tenancy"
-	"github.com/mekari/calculation-engine/server/internal/validator"
 )
 
 // ─── Response types ───────────────────────────────────────────────────────────
@@ -36,29 +30,35 @@ type RuleListResponse struct {
 
 // RuleSummary is one entry in the list response.
 type RuleSummary struct {
-	Key     string `json:"key"`
-	Name    string `json:"name"`
-	Version int32  `json:"version"`
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	CompanyID   string `json:"companyId"`
+	Version     int32  `json:"version"`
 }
 
 // RuleDetailResponse is the shape for GET /v1/integration/rules/{key} (§14.2/2).
 type RuleDetailResponse struct {
-	Key       string             `json:"key"`
-	Name      string             `json:"name"`
-	Version   int32              `json:"version"`
-	RuleTree  json.RawMessage    `json:"ruleTree"`
-	Variables []VariableDetail   `json:"variables"`
+	Key         string           `json:"key"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
+	CompanyID   string           `json:"companyId"`
+	Version     int32            `json:"version"`
+	RuleTree    json.RawMessage  `json:"ruleTree"`
+	Variables   []VariableDetail `json:"variables"`
 }
 
 // VariableDetail is one variable's detail returned in the rule-detail endpoint.
 type VariableDetail struct {
-	Key      string              `json:"key"`
-	Name     string              `json:"name"`
-	Type     domain.VarType      `json:"type"`
-	Required bool                `json:"required"`
-	IsEnum   bool                `json:"isEnum"`
-	Options  []OptionDetail      `json:"options,omitempty"`
-	Fields   []FieldDetail       `json:"fields,omitempty"`
+	Key         string         `json:"key"`
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Type        domain.VarType `json:"type"`
+	Required    bool           `json:"required"`
+	IsEnum      bool           `json:"isEnum"`
+	Options     []OptionDetail `json:"options,omitempty"`
+	Fields      []FieldDetail  `json:"fields,omitempty"`
+	Elements    []string       `json:"elements,omitempty"`
 }
 
 // FieldDetail is one field in a record_list variable.
@@ -103,7 +103,6 @@ func NewHandler(database *db.DB) *Handler {
 // The caller mounts it under /v1/integration.
 func NewRouter(database *db.DB) http.Handler {
 	r := chi.NewRouter()
-	r.Use(tenancy.Middleware)
 	h := NewHandler(database)
 	r.Get("/rules", h.listRules)
 	r.Get("/rules/{key}", h.getRuleDetail)
@@ -111,221 +110,12 @@ func NewRouter(database *db.DB) http.Handler {
 	return r
 }
 
-// ─── listRules ────────────────────────────────────────────────────────────────
-
-// listRules returns all published rules for the calling company.
-func (h *Handler) listRules(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	rows, err := h.DB.Q.ListPublishedRulesByCompany(r.Context(), companyID)
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	rules := make([]RuleSummary, len(rows))
-	for i, row := range rows {
-		rules[i] = RuleSummary{
-			Key:     row.Key,
-			Name:    row.Name,
-			Version: row.Version,
-		}
-	}
-	api.WriteJSON(w, http.StatusOK, RuleListResponse{Rules: rules})
-}
-
-// ─── getRuleDetail ────────────────────────────────────────────────────────────
-
-// getRuleDetail returns the latest published version's rule tree and variable metadata.
-func (h *Handler) getRuleDetail(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	key := chi.URLParam(r, "key")
-	if key == "" {
-		api.WriteNotFound(w, "rule not found")
-		return
-	}
-
-	row, err := h.DB.Q.GetLatestPublishedByKey(r.Context(), gen.GetLatestPublishedByKeyParams{
-		Key:       key,
-		CompanyID: companyID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		api.WriteNotFound(w, "rule not found")
-		return
-	}
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	varRows, err := h.DB.Q.ListVariablesForVersion(r.Context(), row.VersionID)
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	// Bulk-fetch record fields for any record_list variables.
-	fieldsByVarID, err := h.loadRecordFieldsForRows(r, varRows)
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	varDetails := buildVariableDetailsWithFields(varRows, fieldsByVarID)
-
-	ruleTree := json.RawMessage(row.RuleTree)
-	if len(ruleTree) == 0 {
-		ruleTree = json.RawMessage("{}")
-	}
-
-	api.WriteJSON(w, http.StatusOK, RuleDetailResponse{
-		Key:       row.Key,
-		Name:      row.Name,
-		Version:   row.Version,
-		RuleTree:  ruleTree,
-		Variables: varDetails,
-	})
-}
-
-// ─── evaluate ─────────────────────────────────────────────────────────────────
-
-// evaluate runs the latest published version against the payload.
-func (h *Handler) evaluate(w http.ResponseWriter, r *http.Request) {
-	companyID, err := tenancy.CompanyIDFrom(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	key := chi.URLParam(r, "key")
-	if key == "" {
-		api.WriteNotFound(w, "rule not found")
-		return
-	}
-
-	var req EvaluateRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		api.WriteBadJSON(w, "request body is not valid JSON")
-		return
-	}
-	if req.Variables == nil {
-		req.Variables = map[string]any{}
-	}
-
-	// Fetch the latest published version.
-	row, err := h.DB.Q.GetLatestPublishedByKey(r.Context(), gen.GetLatestPublishedByKeyParams{
-		Key:       key,
-		CompanyID: companyID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		api.WriteNotFound(w, "rule not found")
-		return
-	}
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	// Load variables for this version.
-	varRows, err := h.DB.Q.ListVariablesForVersion(r.Context(), row.VersionID)
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	// Bulk-fetch record fields for any record_list variables.
-	fieldsByVarID, err := h.loadRecordFieldsForRows(r, varRows)
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	// Build the variable registry (with options and record fields).
-	varDefs := buildVariableDefsFromRowsWithFields(varRows, fieldsByVarID)
-	registry := validator.BuildRegistry(varDefs)
-
-	// FR-10, §10: apply case-type defaults if req.CaseType is set.
-	// Precedence: defaults from registry → case-type values → explicit payload (last wins).
-	if req.CaseType != "" {
-		ctVals, err := h.DB.Q.GetCaseTypeWithValues(r.Context(), gen.GetCaseTypeWithValuesParams{
-			Key:       req.CaseType,
-			CompanyID: companyID,
-		})
-		if err != nil {
-			api.WriteInternal(w, err)
-			return
-		}
-		if len(ctVals) == 0 {
-			// No rows means the key doesn't exist for this company.
-			api.WriteError(w, http.StatusUnprocessableEntity, "UNKNOWN_CASE_TYPE",
-				"case type '"+req.CaseType+"' not found", nil)
-			return
-		}
-		// Merge case-type values into payload (payload overrides case-type values).
-		for _, ctv := range ctVals {
-			if _, already := req.Variables[ctv.VarKey]; !already {
-				// Decode the JSONB value to a Go value.
-				var decoded any
-				if err := json.Unmarshal(ctv.Value, &decoded); err == nil {
-					req.Variables[ctv.VarKey] = decoded
-				}
-			}
-		}
-	}
-
-	// Coerce payload variables.
-	coerced, err := engine.CoerceVars(req.Variables, registry)
-	if err != nil {
-		if ee, ok := err.(*engine.EngineError); ok {
-			api.WriteError(w, http.StatusUnprocessableEntity, ee.Code, ee.Message, nil)
-			return
-		}
-		api.WriteInternal(w, err)
-		return
-	}
-
-	// Parse the rule tree.
-	var rootNode domain.RuleNode
-	if err := json.Unmarshal(row.RuleTree, &rootNode); err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-
-	// Evaluate.
-	result, err := engine.Evaluate(&rootNode, coerced, registry, engine.EvaluateOptions{
-		EnableTrace: req.Trace,
-	})
-	if err != nil {
-		if ee, ok := err.(*engine.EngineError); ok {
-			api.WriteError(w, http.StatusUnprocessableEntity, ee.Code, ee.Message, nil)
-			return
-		}
-		api.WriteInternal(w, err)
-		return
-	}
-
-	api.WriteJSON(w, http.StatusOK, EvaluateResponse{
-		Value:       result.Value.StringFixed(2),
-		RuleVersion: row.Version,
-		Trace:       result.Trace,
-	})
-}
-
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
-// loadRecordFieldsForRows bulk-fetches record fields for all record_list variables
-// in the rows slice. Returns a map from variable ID string → []gen.VariableRecordField.
-func (h *Handler) loadRecordFieldsForRows(r *http.Request, rows []gen.ListVariablesForVersionRow) (map[string][]gen.VariableRecordField, error) {
-	// Collect IDs of record_list variables.
+// loadRecordFieldsForOptionRows bulk-fetches record fields for all record_list
+// variables in the rows slice. Returns a map from variable ID string →
+// []gen.VariableRecordField.
+func (h *Handler) loadRecordFieldsForOptionRows(r *http.Request, rows []gen.ListVariablesByDefinitionWithOptionsRow) (map[string][]gen.VariableRecordField, error) {
 	var ids []pgtype.UUID
 	seen := make(map[pgtype.UUID]bool)
 	for _, row := range rows {
@@ -353,9 +143,9 @@ func (h *Handler) loadRecordFieldsForRows(r *http.Request, rows []gen.ListVariab
 	return byID, nil
 }
 
-// buildVariableDetailsWithFields converts ListVariablesForVersionRow slice to VariableDetail slice,
-// including record fields from the bulk-loaded map.
-func buildVariableDetailsWithFields(rows []gen.ListVariablesForVersionRow, fieldsByVarID map[string][]gen.VariableRecordField) []VariableDetail {
+// buildVariableDetails converts ListVariablesByDefinitionWithOptionsRow slice to
+// VariableDetail slice, attaching record fields from the bulk-loaded map.
+func buildVariableDetails(rows []gen.ListVariablesByDefinitionWithOptionsRow, fieldsByVarID map[string][]gen.VariableRecordField) []VariableDetail {
 	if len(rows) == 0 {
 		return []VariableDetail{}
 	}
@@ -366,9 +156,8 @@ func buildVariableDetailsWithFields(rows []gen.ListVariablesForVersionRow, field
 
 	for _, row := range rows {
 		idStr := uuidString(row.ID)
-		if cur == nil || cur.Key != row.Key {
+		if cur == nil || curIDStr != idStr {
 			if cur != nil {
-				// Attach fields for the previous variable.
 				if rf, ok := fieldsByVarID[curIDStr]; ok {
 					for _, f := range rf {
 						cur.Fields = append(cur.Fields, FieldDetail{
@@ -379,12 +168,18 @@ func buildVariableDetailsWithFields(rows []gen.ListVariablesForVersionRow, field
 				}
 				result = append(result, *cur)
 			}
+			var elements []string
+			if len(row.ElementValues) > 0 && string(row.ElementValues) != "null" {
+				_ = json.Unmarshal(row.ElementValues, &elements)
+			}
 			vd := VariableDetail{
-				Key:      row.Key,
-				Name:     row.Name,
-				Type:     domain.VarType(row.ValueType),
-				Required: row.Required,
-				IsEnum:   row.IsEnum,
+				Key:         row.Key,
+				Name:        row.Name,
+				Description: row.Description,
+				Type:        domain.VarType(row.ValueType),
+				Required:    row.Required,
+				IsEnum:      row.IsEnum,
+				Elements:    elements,
 			}
 			cur = &vd
 			curIDStr = idStr
@@ -416,9 +211,9 @@ func buildVariableDetailsWithFields(rows []gen.ListVariablesForVersionRow, field
 	return result
 }
 
-// buildVariableDefsFromRowsWithFields converts ListVariablesForVersionRow slice to []domain.VariableDef,
-// including record fields from the bulk-loaded map so the engine can coerce record_list values.
-func buildVariableDefsFromRowsWithFields(rows []gen.ListVariablesForVersionRow, fieldsByVarID map[string][]gen.VariableRecordField) []domain.VariableDef {
+// buildVariableDefs converts ListVariablesByDefinitionWithOptionsRow slice to
+// []domain.VariableDef, attaching record fields from the bulk-loaded map.
+func buildVariableDefs(rows []gen.ListVariablesByDefinitionWithOptionsRow, fieldsByVarID map[string][]gen.VariableRecordField) []domain.VariableDef {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -429,9 +224,8 @@ func buildVariableDefsFromRowsWithFields(rows []gen.ListVariablesForVersionRow, 
 
 	for _, row := range rows {
 		idStr := uuidString(row.ID)
-		if cur == nil || cur.Key != row.Key {
+		if cur == nil || curIDStr != idStr {
 			if cur != nil {
-				// Attach fields for the previous variable.
 				if rf, ok := fieldsByVarID[curIDStr]; ok {
 					for _, f := range rf {
 						cur.Fields = append(cur.Fields, domain.RecordField{
@@ -446,16 +240,22 @@ func buildVariableDefsFromRowsWithFields(rows []gen.ListVariablesForVersionRow, 
 			if len(row.DefaultValue) > 0 && string(row.DefaultValue) != "null" {
 				_ = json.Unmarshal(row.DefaultValue, &def)
 			}
+			var elements []string
+			if len(row.ElementValues) > 0 && string(row.ElementValues) != "null" {
+				_ = json.Unmarshal(row.ElementValues, &elements)
+			}
 			vd := domain.VariableDef{
 				ID:             idStr,
-				CompanyID:      row.CompanyID,
+				DefinitionID:   uuidString(row.DefinitionID),
 				Key:            row.Key,
 				Name:           row.Name,
+				Description:    row.Description,
 				Type:           domain.VarType(row.ValueType),
 				Required:       row.Required,
 				Default:        def,
 				DefaultPresent: len(row.DefaultValue) > 0,
 				IsEnum:         row.IsEnum,
+				Elements:       elements,
 			}
 			cur = &vd
 			curIDStr = idStr
@@ -484,7 +284,6 @@ func buildVariableDefsFromRowsWithFields(rows []gen.ListVariablesForVersionRow, 
 }
 
 // uuidString converts a pgtype.UUID to its standard hyphenated hex string.
-// Copied from config package — avoids a package-level dependency for a trivial helper.
 func uuidString(u pgtype.UUID) string {
 	if !u.Valid {
 		return ""

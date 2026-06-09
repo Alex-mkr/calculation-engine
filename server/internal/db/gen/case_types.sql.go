@@ -13,27 +13,25 @@ import (
 
 const createCaseType = `-- name: CreateCaseType :one
 
-INSERT INTO case_type (company_id, key, name)
-VALUES ($1, $2, $3)
-RETURNING id, company_id, key, name, created_at
+INSERT INTO case_type (key, name)
+VALUES ($1, $2)
+RETURNING id, key, name, created_at
 `
 
 type CreateCaseTypeParams struct {
-	CompanyID string `json:"company_id"`
-	Key       string `json:"key"`
-	Name      string `json:"name"`
+	Key  string `json:"key"`
+	Name string `json:"name"`
 }
 
 // Queries for case_type + case_type_value (master data).
 //
-// Tenancy: case_type is company-scoped. Every query filters by company_id.
+// No company_id filter — tenancy has been removed.
 // case_type_value rows are owned by their case_type (cascade on delete).
 func (q *Queries) CreateCaseType(ctx context.Context, arg CreateCaseTypeParams) (CaseType, error) {
-	row := q.db.QueryRow(ctx, createCaseType, arg.CompanyID, arg.Key, arg.Name)
+	row := q.db.QueryRow(ctx, createCaseType, arg.Key, arg.Name)
 	var i CaseType
 	err := row.Scan(
 		&i.ID,
-		&i.CompanyID,
 		&i.Key,
 		&i.Name,
 		&i.CreatedAt,
@@ -43,16 +41,11 @@ func (q *Queries) CreateCaseType(ctx context.Context, arg CreateCaseTypeParams) 
 
 const deleteCaseType = `-- name: DeleteCaseType :execrows
 DELETE FROM case_type
-WHERE id = $1 AND company_id = $2
+WHERE id = $1
 `
 
-type DeleteCaseTypeParams struct {
-	ID        pgtype.UUID `json:"id"`
-	CompanyID string      `json:"company_id"`
-}
-
-func (q *Queries) DeleteCaseType(ctx context.Context, arg DeleteCaseTypeParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteCaseType, arg.ID, arg.CompanyID)
+func (q *Queries) DeleteCaseType(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteCaseType, id)
 	if err != nil {
 		return 0, err
 	}
@@ -69,21 +62,15 @@ func (q *Queries) DeleteCaseTypeValues(ctx context.Context, caseTypeID pgtype.UU
 }
 
 const getCaseTypeByID = `-- name: GetCaseTypeByID :one
-SELECT id, company_id, key, name, created_at FROM case_type
-WHERE id = $1 AND company_id = $2
+SELECT id, key, name, created_at FROM case_type
+WHERE id = $1
 `
 
-type GetCaseTypeByIDParams struct {
-	ID        pgtype.UUID `json:"id"`
-	CompanyID string      `json:"company_id"`
-}
-
-func (q *Queries) GetCaseTypeByID(ctx context.Context, arg GetCaseTypeByIDParams) (CaseType, error) {
-	row := q.db.QueryRow(ctx, getCaseTypeByID, arg.ID, arg.CompanyID)
+func (q *Queries) GetCaseTypeByID(ctx context.Context, id pgtype.UUID) (CaseType, error) {
+	row := q.db.QueryRow(ctx, getCaseTypeByID, id)
 	var i CaseType
 	err := row.Scan(
 		&i.ID,
-		&i.CompanyID,
 		&i.Key,
 		&i.Name,
 		&i.CreatedAt,
@@ -92,21 +79,15 @@ func (q *Queries) GetCaseTypeByID(ctx context.Context, arg GetCaseTypeByIDParams
 }
 
 const getCaseTypeByKey = `-- name: GetCaseTypeByKey :one
-SELECT id, company_id, key, name, created_at FROM case_type
-WHERE key = $1 AND company_id = $2
+SELECT id, key, name, created_at FROM case_type
+WHERE key = $1
 `
 
-type GetCaseTypeByKeyParams struct {
-	Key       string `json:"key"`
-	CompanyID string `json:"company_id"`
-}
-
-func (q *Queries) GetCaseTypeByKey(ctx context.Context, arg GetCaseTypeByKeyParams) (CaseType, error) {
-	row := q.db.QueryRow(ctx, getCaseTypeByKey, arg.Key, arg.CompanyID)
+func (q *Queries) GetCaseTypeByKey(ctx context.Context, key string) (CaseType, error) {
+	row := q.db.QueryRow(ctx, getCaseTypeByKey, key)
 	var i CaseType
 	err := row.Scan(
 		&i.ID,
-		&i.CompanyID,
 		&i.Key,
 		&i.Name,
 		&i.CreatedAt,
@@ -118,18 +99,13 @@ const getCaseTypeWithValues = `-- name: GetCaseTypeWithValues :many
 SELECT v.case_type_id, v.var_key, v.value_type, v.value
 FROM case_type ct
 JOIN case_type_value v ON v.case_type_id = ct.id
-WHERE ct.key = $1 AND ct.company_id = $2
+WHERE ct.key = $1
 ORDER BY v.var_key
 `
 
-type GetCaseTypeWithValuesParams struct {
-	Key       string `json:"key"`
-	CompanyID string `json:"company_id"`
-}
-
 // Returns all values for a case_type in one query (for evaluate).
-func (q *Queries) GetCaseTypeWithValues(ctx context.Context, arg GetCaseTypeWithValuesParams) ([]CaseTypeValue, error) {
-	rows, err := q.db.Query(ctx, getCaseTypeWithValues, arg.Key, arg.CompanyID)
+func (q *Queries) GetCaseTypeWithValues(ctx context.Context, key string) ([]CaseTypeValue, error) {
+	rows, err := q.db.Query(ctx, getCaseTypeWithValues, key)
 	if err != nil {
 		return nil, err
 	}
@@ -211,14 +187,13 @@ func (q *Queries) ListCaseTypeValues(ctx context.Context, caseTypeID pgtype.UUID
 	return items, nil
 }
 
-const listCaseTypesByCompany = `-- name: ListCaseTypesByCompany :many
-SELECT id, company_id, key, name, created_at FROM case_type
-WHERE company_id = $1
+const listCaseTypes = `-- name: ListCaseTypes :many
+SELECT id, key, name, created_at FROM case_type
 ORDER BY created_at DESC
 `
 
-func (q *Queries) ListCaseTypesByCompany(ctx context.Context, companyID string) ([]CaseType, error) {
-	rows, err := q.db.Query(ctx, listCaseTypesByCompany, companyID)
+func (q *Queries) ListCaseTypes(ctx context.Context) ([]CaseType, error) {
+	rows, err := q.db.Query(ctx, listCaseTypes)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +203,6 @@ func (q *Queries) ListCaseTypesByCompany(ctx context.Context, companyID string) 
 		var i CaseType
 		if err := rows.Scan(
 			&i.ID,
-			&i.CompanyID,
 			&i.Key,
 			&i.Name,
 			&i.CreatedAt,
@@ -245,23 +219,21 @@ func (q *Queries) ListCaseTypesByCompany(ctx context.Context, companyID string) 
 
 const updateCaseType = `-- name: UpdateCaseType :one
 UPDATE case_type
-SET name = $3
-WHERE id = $1 AND company_id = $2
-RETURNING id, company_id, key, name, created_at
+SET name = $2
+WHERE id = $1
+RETURNING id, key, name, created_at
 `
 
 type UpdateCaseTypeParams struct {
-	ID        pgtype.UUID `json:"id"`
-	CompanyID string      `json:"company_id"`
-	Name      string      `json:"name"`
+	ID   pgtype.UUID `json:"id"`
+	Name string      `json:"name"`
 }
 
 func (q *Queries) UpdateCaseType(ctx context.Context, arg UpdateCaseTypeParams) (CaseType, error) {
-	row := q.db.QueryRow(ctx, updateCaseType, arg.ID, arg.CompanyID, arg.Name)
+	row := q.db.QueryRow(ctx, updateCaseType, arg.ID, arg.Name)
 	var i CaseType
 	err := row.Scan(
 		&i.ID,
-		&i.CompanyID,
 		&i.Key,
 		&i.Name,
 		&i.CreatedAt,

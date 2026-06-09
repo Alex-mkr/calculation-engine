@@ -10,7 +10,6 @@ import (
 
 type CaseType struct {
 	ID        pgtype.UUID        `json:"id"`
-	CompanyID string             `json:"company_id"`
 	Key       string             `json:"key"`
 	Name      string             `json:"name"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
@@ -24,21 +23,17 @@ type CaseTypeValue struct {
 }
 
 type Definition struct {
-	ID        pgtype.UUID        `json:"id"`
-	CompanyID string             `json:"company_id"`
-	Key       string             `json:"key"`
-	Name      string             `json:"name"`
-	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	ID          pgtype.UUID        `json:"id"`
+	Key         string             `json:"key"`
+	Name        string             `json:"name"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	Description string             `json:"description"`
+	CompanyID   string             `json:"company_id"`
 }
 
 type DefinitionDependency struct {
 	VersionID      pgtype.UUID `json:"version_id"`
 	DependsOnDefID pgtype.UUID `json:"depends_on_def_id"`
-}
-
-type DefinitionVariable struct {
-	VersionID  pgtype.UUID `json:"version_id"`
-	VariableID pgtype.UUID `json:"variable_id"`
 }
 
 type DefinitionVersion struct {
@@ -52,15 +47,17 @@ type DefinitionVersion struct {
 }
 
 type Variable struct {
-	ID           pgtype.UUID        `json:"id"`
-	CompanyID    string             `json:"company_id"`
-	Key          string             `json:"key"`
-	Name         string             `json:"name"`
-	ValueType    string             `json:"value_type"`
-	Required     bool               `json:"required"`
-	DefaultValue []byte             `json:"default_value"`
-	IsEnum       bool               `json:"is_enum"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	ID            pgtype.UUID        `json:"id"`
+	Key           string             `json:"key"`
+	Name          string             `json:"name"`
+	ValueType     string             `json:"value_type"`
+	Required      bool               `json:"required"`
+	DefaultValue  []byte             `json:"default_value"`
+	IsEnum        bool               `json:"is_enum"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	DefinitionID  pgtype.UUID        `json:"definition_id"`
+	Description   string             `json:"description"`
+	ElementValues []byte             `json:"element_values"`
 }
 
 type VariableOption struct {

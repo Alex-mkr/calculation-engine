@@ -54,11 +54,20 @@ type RecordField struct {
 // DefaultPresent distinguishes "no default supplied" (omit on render) from
 // "default explicitly set to JSON null" (render as null). Without it the two
 // states collapse into a single nil Default and the round-trip is lossy.
+//
+// Description is free text (max 2000 chars) authored by the rule designer.
+//
+// Elements is the closed set of allowed string values for an array_string
+// variable (shown as the "elements" list in the mockup's Variables tab).
+// It is non-empty if and only if Type == VarTypeArrayString. For all other
+// types it must be nil/empty. The validator enforces this invariant at
+// save time.
 type VariableDef struct {
 	ID             string        // empty until persisted; UUID on read
-	CompanyID      string        // tenancy; never trust the request body for this
+	DefinitionID   string        // owning definition; immutable after create
 	Key            string        // immutable after create; ^[a-z][a-z0-9_]{0,62}$
 	Name           string        // 1..200 chars
+	Description    string        // free text up to 2000 chars
 	Type           VarType       // immutable after create
 	Required       bool          // resolution semantics — see SPEC §10
 	Default        any           // typed per Type; nil if not set or explicit null
@@ -66,5 +75,6 @@ type VariableDef struct {
 	IsEnum         bool          // true ⇒ Options non-empty
 	Options        []EnumOption  // ordered by sort_order; empty unless IsEnum
 	Fields         []RecordField // ordered by sort_order; empty unless Type == record_list
+	Elements       []string      // non-empty iff Type == VarTypeArrayString; the allowed element values
 	CreatedAt      string        // RFC3339; rendered for clients but not authored
 }

@@ -45,6 +45,11 @@ const (
 	CodeInvalidFieldKey      = "INVALID_FIELD_KEY"
 	CodeDuplicateFieldKey    = "DUPLICATE_FIELD_KEY"
 	CodeInvalidFieldType     = "INVALID_FIELD_TYPE"
+	CodeInvalidDescription   = "INVALID_DESCRIPTION"
+	CodeMissingElements      = "MISSING_ELEMENTS"
+	CodeInvalidElement       = "INVALID_ELEMENT"
+	CodeDuplicateElement     = "DUPLICATE_ELEMENT"
+	CodeElementsNotAllowed   = "ELEMENTS_NOT_ALLOWED"
 )
 
 const (
@@ -55,6 +60,8 @@ const (
 	// maxKeyLen — Postgres identifier soft limit (63) keeps SQL log lines tidy
 	// and gives the UI a predictable column width.
 	maxKeyLen = 63
+	// maxDescriptionLen — long enough for a meaningful description but not unbounded.
+	maxDescriptionLen = 2000
 )
 
 // keyRegex enforces snake_case-ish identifiers: must start with a letter,
@@ -77,6 +84,7 @@ type FieldDTO struct {
 type CreateRequest struct {
 	Key            string         `json:"key"`
 	Name           string         `json:"name"`
+	Description    string         `json:"description"`
 	Type           domain.VarType `json:"type"`
 	Required       bool           `json:"required"`
 	Default        any            `json:"default,omitempty"`
@@ -84,6 +92,7 @@ type CreateRequest struct {
 	IsEnum         bool           `json:"isEnum"`
 	Options        []OptionDTO    `json:"options"`
 	Fields         []FieldDTO     `json:"fields"` // only valid for record_list
+	Elements       []string       `json:"elements"` // only valid for array_string
 }
 
 // UpdateRequest is the wire-level shape for PUT /v1/variables/{id}. key and
@@ -94,6 +103,7 @@ type UpdateRequest struct {
 	Key            string         `json:"key"`
 	KeyPresent     bool           `json:"-"`
 	Name           string         `json:"name"`
+	Description    string         `json:"description"`
 	Type           domain.VarType `json:"type"`
 	TypePresent    bool           `json:"-"`
 	Required       bool           `json:"required"`
@@ -102,6 +112,7 @@ type UpdateRequest struct {
 	IsEnum         bool           `json:"isEnum"`
 	Options        []OptionDTO    `json:"options"`
 	Fields         []FieldDTO     `json:"fields"`
+	Elements       []string       `json:"elements"` // only valid for array_string
 }
 
 // OptionDTO mirrors domain.EnumOption on the wire.
@@ -117,6 +128,7 @@ func ValidateCreate(req *CreateRequest) []FieldError {
 
 	errs = append(errs, validateKey(req.Key, "key")...)
 	errs = append(errs, validateName(req.Name, "name")...)
+	errs = append(errs, validateDescription(req.Description, "description")...)
 	errs = append(errs, validateType(req.Type, "type")...)
 
 	// If type is invalid, downstream type-dependent checks would be noisy and
@@ -129,6 +141,7 @@ func ValidateCreate(req *CreateRequest) []FieldError {
 	errs = append(errs, validateEnumConsistency(req.Type, req.IsEnum, req.Options, "options")...)
 	errs = append(errs, validateOptions(req.Type, req.IsEnum, req.Options, "options")...)
 	errs = append(errs, validateDefault(req.Type, req.Default, req.DefaultPresent, "default")...)
+	errs = append(errs, validateElements(req.Type, req.Elements, "elements")...)
 	return errs
 }
 
@@ -160,10 +173,12 @@ func ValidateUpdate(req *UpdateRequest, existing *domain.VariableDef) []FieldErr
 	}
 
 	effectiveType := existing.Type
+	errs = append(errs, validateDescription(req.Description, "description")...)
 	errs = append(errs, validateRecordList(effectiveType, req.IsEnum, req.Fields, "fields")...)
 	errs = append(errs, validateEnumConsistency(effectiveType, req.IsEnum, req.Options, "options")...)
 	errs = append(errs, validateOptions(effectiveType, req.IsEnum, req.Options, "options")...)
 	errs = append(errs, validateDefault(effectiveType, req.Default, req.DefaultPresent, "default")...)
+	errs = append(errs, validateElements(effectiveType, req.Elements, "elements")...)
 	return errs
 }
 
@@ -467,6 +482,67 @@ func valueMatchesType(vt domain.VarType, v any) bool {
 		return false
 	}
 	return false
+}
+
+// validateDescription checks that description does not exceed the max length.
+// The field is optional (empty string is fine); only an over-length value is
+// an error. Leading/trailing whitespace is preserved (user intent).
+func validateDescription(desc, path string) []FieldError {
+	if utf8.RuneCountInString(desc) > maxDescriptionLen {
+		return []FieldError{{
+			Path:    path,
+			Code:    CodeInvalidDescription,
+			Message: fmt.Sprintf("Description is %d characters; maximum is %d.", utf8.RuneCountInString(desc), maxDescriptionLen),
+		}}
+	}
+	return nil
+}
+
+// validateElements enforces:
+//   - array_string  ⇒ elements must be present and non-empty; each element must
+//     be a non-empty string; no duplicates.
+//   - other types   ⇒ elements must be absent/empty (ELEMENTS_NOT_ALLOWED).
+func validateElements(vt domain.VarType, elements []string, basePath string) []FieldError {
+	if vt == domain.VarTypeArrayString {
+		if len(elements) == 0 {
+			return []FieldError{{
+				Path:    basePath,
+				Code:    CodeMissingElements,
+				Message: "array_string variables require at least one element. Add the allowed string values (e.g. [\"flood\", \"fire\"]).",
+			}}
+		}
+		var errs []FieldError
+		seen := make(map[string]int, len(elements))
+		for i, el := range elements {
+			path := fmt.Sprintf("%s[%d]", basePath, i)
+			if strings.TrimSpace(el) == "" {
+				errs = append(errs, FieldError{
+					Path:    path,
+					Code:    CodeInvalidElement,
+					Message: "Element must be a non-empty string.",
+				})
+				continue
+			}
+			if prev, ok := seen[el]; ok {
+				errs = append(errs, FieldError{
+					Path:    path,
+					Code:    CodeDuplicateElement,
+					Message: fmt.Sprintf("Element %q is already used at elements[%d]. Each element must be unique.", el, prev),
+				})
+			} else {
+				seen[el] = i
+			}
+		}
+		return errs
+	}
+	if len(elements) > 0 {
+		return []FieldError{{
+			Path:    basePath,
+			Code:    CodeElementsNotAllowed,
+			Message: "elements are only allowed when type is \"array_string\". Remove the elements array or change the type to \"array_string\".",
+		}}
+	}
+	return nil
 }
 
 // canonicalValueKey produces a stable string representation of an option value

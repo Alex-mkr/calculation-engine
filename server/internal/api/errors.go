@@ -19,10 +19,9 @@ const (
 	CodeNotFound         = "NOT_FOUND"
 	CodeConflict         = "CONFLICT"
 	CodeInUse            = "IN_USE"
-	CodeDuplicateKey     = "DUPLICATE_KEY"
-	CodeInvalidJSON      = "INVALID_JSON"
-	CodeUnauthenticated  = "UNAUTHENTICATED"
-	CodeInternal         = "INTERNAL_ERROR"
+	CodeDuplicateKey = "DUPLICATE_KEY"
+	CodeInvalidJSON  = "INVALID_JSON"
+	CodeInternal     = "INTERNAL_ERROR"
 )
 
 // Envelope is the on-wire shape for every non-2xx response.
