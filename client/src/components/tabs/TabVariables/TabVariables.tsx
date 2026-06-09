@@ -7,7 +7,7 @@
 // Edit variable: opens VariableEditor pre-populated with the existing variable.
 // Delete: shows a ConfirmDialog then calls DELETE.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Icon, Card, Banner } from "@/ds";
 import { EmptyState, ConfirmDialog } from "@/components/common";
 import { VariableRow } from "./VariableRow";
@@ -31,11 +31,12 @@ export function TabVariables({
   const [deleting, setDeleting] = useState<UIVariable | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  // Notify parent when the count changes (for the tab badge).
-  const prevCount = useState(0)[0];
-  if (variables.length !== prevCount && onVariablesChanged) {
-    onVariablesChanged(variables.length);
-  }
+  // Notify parent when the count changes — must be an effect, never a setState
+  // during render (React 19 enforces this hard; calling onVariablesChanged in
+  // the render body triggers a cross-component update warning).
+  useEffect(() => {
+    onVariablesChanged?.(variables.length);
+  }, [variables.length, onVariablesChanged]);
 
   const handleSave = async (v: UIVariable) => {
     setSaveError(null);
@@ -45,7 +46,6 @@ export function TabVariables({
       return;
     }
     setEditing(null);
-    if (onVariablesChanged) onVariablesChanged(variables.length);
   };
 
   const handleDelete = async () => {
@@ -56,7 +56,6 @@ export function TabVariables({
     const err = await remove(deleting.id);
     if (err) setSaveError(err);
     setDeleting(null);
-    if (onVariablesChanged) onVariablesChanged(variables.length - 1);
   };
 
   return (

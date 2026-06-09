@@ -71,12 +71,17 @@ export function ValueControl({ cmp, v, onChange }: ValueControlProps) {
     );
   }
 
-  // array_string / record_list without IN/IS → disabled hint
-  if (v.type === "array_string" || v.type === "record_list") {
+  // array_string without IN/IS → hint to pick IN / IS
+  if (v.type === "array_string") {
+    return <Input disabled placeholder="use IN / IS with array_string" />;
+  }
+  // record_list is never a bare operand — only usable via aggregate functions
+  // inside a formula (SUM/AVG/MIN/MAX/...IFS). Tell the user to move it there.
+  if (v.type === "record_list") {
     return (
       <Input
         disabled
-        placeholder={`use IN / IS with ${v.type === "array_string" ? "array" : "record_list"}`}
+        placeholder="record_list — aggregate it in a formula (SUM, SUMIFS, …) instead"
       />
     );
   }

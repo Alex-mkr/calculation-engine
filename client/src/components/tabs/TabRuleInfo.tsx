@@ -115,7 +115,13 @@ export function TabRuleInfo({ rule, save, fieldErrors }: TabRuleInfoProps) {
                 width: "100%",
                 resize: "vertical",
                 padding: "10px 12px",
-                border: `1px solid ${descFocused ? "var(--pxl-border-focused)" : "var(--pxl-border-default)"}`,
+                borderStyle: "solid",
+                borderColor: descFocused
+                  ? "var(--pxl-border-focused)"
+                  : "var(--pxl-border-default)",
+                borderTopWidth: 1,
+                borderLeftWidth: 1,
+                borderRightWidth: 1,
                 borderBottomWidth: 1.5,
                 borderRadius: "var(--pxl-radius-sm)",
                 fontFamily: "var(--pxl-font-family)",

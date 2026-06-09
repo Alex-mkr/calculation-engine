@@ -58,26 +58,45 @@ export function useEvaluate(
 
   const run = useCallback(async () => {
     setRunning(true);
-    // Build the variables map: convert numeric strings to numbers for float types,
-    // keep arrays as-is, pass strings verbatim.
+    // Build the variables map. The shape the backend expects per type:
+    //   float / enum_float → JSON number
+    //   string / enum_string → string
+    //   array_string → string[]
+    //   record_list → Array<Record<string, string|number>>
+    //                 (numeric fields are converted to JS numbers; string fields
+    //                 stay as strings; empty cells are omitted from the record)
     const variables: Record<string, unknown> = {};
     for (const v of vars) {
       const raw = inputs[v.key];
-      if (v.type === "float") {
-        // Send as a number (or skip if empty so backend can flag missing required).
+      if (v.type === "float" || v.type === "enum_float") {
         const s = typeof raw === "string" ? raw.trim() : "";
         if (s !== "") {
           variables[v.key] = Number(s);
         }
-      } else if (v.type === "enum_float") {
-        const s = typeof raw === "string" ? raw.trim() : "";
-        if (s !== "") {
-          variables[v.key] = Number(s);
-        }
-      } else {
-        if (raw !== "" && raw !== null && raw !== undefined) {
-          variables[v.key] = raw;
-        }
+        continue;
+      }
+      if (v.type === "record_list") {
+        if (!Array.isArray(raw)) continue;
+        const rows = (raw as Array<Record<string, unknown>>).map((row) => {
+          const out: Record<string, unknown> = {};
+          for (const f of v.fields) {
+            const cell = row[f.key];
+            const s = typeof cell === "string" ? cell.trim() : cell;
+            if (s === "" || s === null || s === undefined) continue;
+            if (f.type === "float") {
+              const n = Number(s as string);
+              out[f.key] = Number.isFinite(n) ? n : s;
+            } else {
+              out[f.key] = s;
+            }
+          }
+          return out;
+        });
+        variables[v.key] = rows;
+        continue;
+      }
+      if (raw !== "" && raw !== null && raw !== undefined) {
+        variables[v.key] = raw;
       }
     }
 

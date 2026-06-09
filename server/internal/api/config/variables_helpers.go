@@ -46,6 +46,7 @@ func buildVarResponseFromCreate(row gen.CreateVariableRow, opts []validator.Opti
 		IsEnum:      row.IsEnum,
 		Options:     respOpts,
 		Elements:    elements,
+		Fields:      []FieldResponse{},
 		CreatedAt:   createdAt,
 	}, nil
 }
@@ -87,6 +88,7 @@ func buildVarResponseFromUpdate(row gen.UpdateVariableRow, opts []validator.Opti
 		IsEnum:      row.IsEnum,
 		Options:     respOpts,
 		Elements:    elements,
+		Fields:      []FieldResponse{},
 		CreatedAt:   createdAt,
 	}, nil
 }
@@ -141,6 +143,7 @@ func buildVarResponseFromGetRow(row gen.GetVariableByIDRow, opts []gen.VariableO
 		IsEnum:      row.IsEnum,
 		Options:     respOpts,
 		Elements:    elements,
+		Fields:      []FieldResponse{},
 		CreatedAt:   createdAt,
 	}, nil
 }

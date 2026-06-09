@@ -147,5 +147,6 @@ func (h *VariablesHandler) update(w http.ResponseWriter, r *http.Request) {
 		api.WriteInternal(w, err)
 		return
 	}
+	resp.Fields = fieldsFromDTO(req.Fields)
 	api.WriteJSON(w, http.StatusOK, resp)
 }

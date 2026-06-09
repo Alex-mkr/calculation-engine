@@ -181,50 +181,42 @@ test.describe("R7 — Logic tab", () => {
     }
   });
 
-  test("04 — typing in a formula editor triggers auto-save", async ({
+  test("04 — typing marks dirty; clicking Save persists the formula", async ({
     page,
     request,
   }) => {
     await openLogicTab(page, createdRuleId);
 
-    // If the current state is a leaf, type in the formula box
     const formulaInput = page.locator(".ce-formula-box input").first();
     const visible = await formulaInput
       .isVisible({ timeout: 5_000 })
       .catch(() => false);
-
     if (!visible) {
-      // Tree is a branch — type in the THEN formula input
-      const inputs = page.locator(".ce-formula-box input");
-      const count = await inputs.count();
-      if (count === 0) {
-        test.skip();
-        return;
-      }
+      test.skip();
+      return;
     }
 
-    // Type a formula
-    const input = page.locator(".ce-formula-box input").first();
-    await input.fill("42");
+    // Type a formula that references one of the seed variables.
+    await formulaInput.fill("{sum_insured} * 0.025");
 
-    // Wait for auto-save (600ms debounce + network)
-    await page.waitForTimeout(1500);
+    // No save should have fired yet — the dirty indicator appears, Save is enabled.
+    await expect(page.getByTestId("logic-dirty-indicator")).toBeVisible();
+    await expect(page.getByTestId("logic-save-btn")).toBeEnabled();
 
-    // Logic save status should flip to "Saved" or indicate saving
-    const savedIndicator = page
-      .getByTestId("logic-save-status")
-      .or(page.getByText("Saved").first());
-    const hasSaved = await savedIndicator
-      .isVisible({ timeout: 4_000 })
-      .catch(() => false);
+    // Click Save and wait for the success state.
+    await page.getByTestId("logic-save-btn").click();
+    await expect(page.getByTestId("logic-save-status")).toHaveText("Saved", {
+      timeout: 6_000,
+    });
+    await expect(page.getByTestId("logic-dirty-indicator")).toBeHidden();
 
-    // If not visible in UI, verify directly via API
-    if (!hasSaved) {
-      const resp = await request.get(
-        `${API}/v1/definitions/${createdRuleId}`,
-      );
-      expect(resp.ok()).toBe(true);
-    }
+    // Verify the draft round-tripped via the API.
+    const resp = await request.get(`${API}/v1/definitions/${createdRuleId}`);
+    expect(resp.ok()).toBe(true);
+    const body = (await resp.json()) as {
+      draft?: { ruleTree?: { kind: string; formula?: { expr: string } } };
+    };
+    expect(body.draft?.ruleTree?.formula?.expr).toBe("{sum_insured} * 0.025");
   });
 
   test("05 — validate button calls validate and shows result", async ({

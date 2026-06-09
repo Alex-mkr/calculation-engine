@@ -204,7 +204,13 @@ export function FormulaEditor({
           gap: 4,
           minHeight: 44,
           padding: "8px 10px",
-          border: `1px solid ${error ? "var(--pxl-border-danger, var(--color-red-red400))" : "var(--pxl-border-default)"}`,
+          borderStyle: "solid",
+          borderColor: error
+            ? "var(--pxl-border-danger, var(--color-red-red400))"
+            : "var(--pxl-border-default)",
+          borderTopWidth: 1,
+          borderLeftWidth: 1,
+          borderRightWidth: 1,
           borderBottomWidth: 1.5,
           borderRadius: "var(--pxl-radius-sm)",
           background: "var(--pxl-surface-card)",

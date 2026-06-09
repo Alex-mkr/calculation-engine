@@ -1,12 +1,10 @@
-// useLogic.test.ts — Vitest unit tests for the auto-save and validation logic.
-// Uses real timers so waitFor works without deadlock.
+// useLogic.test.ts — Vitest unit tests for the explicit Save / Validate hook.
+// The hook no longer auto-saves; setTree only marks `dirty=true`.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useLogic } from "./useLogic";
 import { newLeaf, newBranch, newGroup } from "./uiTypes";
-
-// ─── Mock the API client ──────────────────────────────────────────────────────
 
 const mockSaveDraft = vi.fn();
 const mockValidate = vi.fn();
@@ -32,14 +30,13 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-// ─── Initial state tests (synchronous, no debounce needed) ───────────────────
-
 describe("useLogic — initial state", () => {
-  it("starts with idle status", () => {
+  it("starts with idle status and dirty=false", () => {
     const { result } = renderHook(() =>
       useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
     );
     expect(result.current.status).toBe("idle");
+    expect(result.current.dirty).toBe(false);
   });
 
   it("initialises tree from a null ruleTree as a leaf", () => {
@@ -62,266 +59,171 @@ describe("useLogic — initial state", () => {
     if (tree.kind === "leaf") expect(tree.formula).toBe("{x} + 1");
   });
 
-  it("starts with empty errorByNodeId", () => {
+  it("starts with empty errorByNodeId and rawErrors", () => {
     const { result } = renderHook(() =>
       useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
     );
     expect(result.current.errorByNodeId.size).toBe(0);
-  });
-
-  it("starts with empty rawErrors", () => {
-    const { result } = renderHook(() =>
-      useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
-    );
     expect(result.current.rawErrors).toHaveLength(0);
   });
 });
 
-// ─── Debounce tests (use real timers, just wait 700ms) ───────────────────────
+describe("useLogic — setTree marks dirty without saving", () => {
+  it("does NOT call saveDraft when setTree fires", async () => {
+    const { result } = renderHook(() =>
+      useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
+    );
 
-describe("useLogic — auto-save debounce", () => {
-  it(
-    "calls saveDraft after 600ms debounce",
-    async () => {
-      const { result } = renderHook(() =>
-        useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
-      );
+    act(() => {
+      result.current.setTree(newLeaf("42"));
+    });
+    // Give any stray timers a chance to fire — there should be none.
+    await new Promise((r) => setTimeout(r, 100));
 
-      act(() => {
-        result.current.setTree(newLeaf("42"));
-      });
+    expect(mockSaveDraft).not.toHaveBeenCalled();
+    expect(result.current.dirty).toBe(true);
+  });
 
-      // Not called yet
-      expect(mockSaveDraft).not.toHaveBeenCalled();
-
-      // Wait for debounce + async resolution (600ms + slack)
-      await new Promise((r) => setTimeout(r, 700));
-
-      await waitFor(() => expect(mockSaveDraft).toHaveBeenCalledOnce(), { timeout: 2000 });
-      expect(mockSaveDraft).toHaveBeenCalledWith(
-        "def-1",
-        expect.objectContaining({
-          ruleTree: expect.objectContaining({ kind: "formula" }),
-        }),
-      );
-    },
-    3000,
-  );
-
-  it(
-    "collapses rapid calls into one save",
-    async () => {
-      const { result } = renderHook(() =>
-        useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
-      );
-
-      act(() => {
-        result.current.setTree(newLeaf("1"));
-      });
-      act(() => {
-        result.current.setTree(newLeaf("12"));
-      });
-      act(() => {
-        result.current.setTree(newLeaf("123"));
-      });
-
-      await new Promise((r) => setTimeout(r, 700));
-      await waitFor(() => expect(mockSaveDraft).toHaveBeenCalledOnce(), { timeout: 2000 });
-    },
-    3000,
-  );
-
-  it(
-    "transitions status to saving then saved on success",
-    async () => {
-      mockSaveDraft.mockResolvedValue({ data: {} });
-      const { result } = renderHook(() =>
-        useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
-      );
-
-      act(() => {
-        result.current.setTree(newLeaf("42"));
-      });
-
-      await new Promise((r) => setTimeout(r, 700));
-      await waitFor(() => expect(result.current.status).toBe("saved"), { timeout: 3000 });
-    },
-    5000,
-  );
-
-  it(
-    "transitions status to error on save failure",
-    async () => {
-      mockSaveDraft.mockResolvedValue({
-        error: { code: "VALIDATION_FAILED", message: "bad", errors: [] },
-      });
-      const { result } = renderHook(() =>
-        useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
-      );
-
-      act(() => {
-        result.current.setTree(newLeaf("bad expr"));
-      });
-
-      await new Promise((r) => setTimeout(r, 700));
-      await waitFor(() => expect(result.current.status).toBe("error"), { timeout: 3000 });
-    },
-    5000,
-  );
+  it("rapid setTree calls leave dirty true and no save fired", async () => {
+    const { result } = renderHook(() =>
+      useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
+    );
+    act(() => result.current.setTree(newLeaf("1")));
+    act(() => result.current.setTree(newLeaf("12")));
+    act(() => result.current.setTree(newLeaf("123")));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(mockSaveDraft).not.toHaveBeenCalled();
+    expect(result.current.dirty).toBe(true);
+  });
 });
 
-// ─── Error path mapping ───────────────────────────────────────────────────────
+describe("useLogic — explicit save()", () => {
+  it("posts the current tree and resets dirty on success", async () => {
+    const { result } = renderHook(() =>
+      useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
+    );
 
-describe("useLogic — error path mapping", () => {
-  it(
-    "populates rawErrors when backend returns validation errors",
-    async () => {
-      mockSaveDraft.mockResolvedValue({
-        error: {
-          code: "VALIDATION_FAILED",
-          message: "validation failed",
-          errors: [
-            {
-              path: "some.unknown.path",
-              code: "ERR",
-              message: "Something went wrong",
-            },
-          ],
-        },
-      });
+    act(() => result.current.setTree(newLeaf("42")));
+    await act(async () => {
+      await result.current.save();
+    });
 
-      const { result } = renderHook(() =>
-        useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
-      );
+    expect(mockSaveDraft).toHaveBeenCalledOnce();
+    expect(mockSaveDraft).toHaveBeenCalledWith(
+      "def-1",
+      expect.objectContaining({
+        ruleTree: expect.objectContaining({ kind: "formula" }),
+      }),
+    );
+    await waitFor(() => expect(result.current.status).toBe("saved"));
+    expect(result.current.dirty).toBe(false);
+  });
 
-      act(() => {
-        result.current.setTree(newLeaf("x"));
-      });
+  it("sets status=error and preserves dirty on save failure", async () => {
+    mockSaveDraft.mockResolvedValue({
+      error: {
+        code: "VALIDATION_FAILED",
+        message: "bad",
+        errors: [{ path: "root.formula", code: "E", message: "broken" }],
+      },
+    });
+    const { result } = renderHook(() =>
+      useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
+    );
 
-      await new Promise((r) => setTimeout(r, 700));
-      await waitFor(
-        () => expect(result.current.rawErrors.length).toBeGreaterThan(0),
-        { timeout: 3000 },
-      );
-      expect(result.current.rawErrors[0].path).toBe("some.unknown.path");
-      expect(result.current.rawErrors[0].message).toBe("Something went wrong");
-    },
-    5000,
-  );
+    act(() => result.current.setTree(newLeaf("bad expr")));
+    await act(async () => {
+      await result.current.save();
+    });
 
-  it(
-    "clears errors on successful subsequent save",
-    async () => {
-      // First save fails
-      mockSaveDraft.mockResolvedValueOnce({
-        error: {
-          code: "VALIDATION_FAILED",
-          message: "validation failed",
-          errors: [{ path: "x", code: "E", message: "bad" }],
-        },
-      });
-      // Second save succeeds
-      mockSaveDraft.mockResolvedValue({ data: {} });
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.dirty).toBe(true);
+    expect(result.current.rawErrors.length).toBeGreaterThan(0);
+    expect(result.current.rawErrors[0].path).toBe("root.formula");
+  });
 
-      const { result } = renderHook(() =>
-        useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
-      );
+  it("a second successful save clears prior errors", async () => {
+    mockSaveDraft.mockResolvedValueOnce({
+      error: {
+        code: "VALIDATION_FAILED",
+        message: "bad",
+        errors: [{ path: "x", code: "E", message: "bad" }],
+      },
+    });
+    mockSaveDraft.mockResolvedValueOnce({ data: {} });
 
-      act(() => {
-        result.current.setTree(newLeaf("x"));
-      });
-      await new Promise((r) => setTimeout(r, 700));
-      await waitFor(() => expect(result.current.status).toBe("error"), { timeout: 3000 });
+    const { result } = renderHook(() =>
+      useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
+    );
 
-      act(() => {
-        result.current.setTree(newLeaf("42"));
-      });
-      await new Promise((r) => setTimeout(r, 700));
-      await waitFor(() => expect(result.current.status).toBe("saved"), { timeout: 3000 });
-      expect(result.current.rawErrors).toHaveLength(0);
-    },
-    10000,
-  );
+    act(() => result.current.setTree(newLeaf("x")));
+    await act(async () => {
+      await result.current.save();
+    });
+    await waitFor(() => expect(result.current.status).toBe("error"));
+
+    act(() => result.current.setTree(newLeaf("42")));
+    await act(async () => {
+      await result.current.save();
+    });
+    await waitFor(() => expect(result.current.status).toBe("saved"));
+    expect(result.current.rawErrors).toHaveLength(0);
+    expect(result.current.dirty).toBe(false);
+  });
 });
-
-// ─── validate() ──────────────────────────────────────────────────────────────
 
 describe("useLogic — validate()", () => {
-  it(
-    "calls POST validate and sets saved on success",
-    async () => {
-      mockValidate.mockResolvedValue({
-        data: { valid: true, errors: [] },
-      });
+  it("sets saved on a clean validation pass", async () => {
+    const { result } = renderHook(() =>
+      useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
+    );
+    await act(async () => {
+      await result.current.validate();
+    });
+    expect(mockValidate).toHaveBeenCalledOnce();
+    await waitFor(() => expect(result.current.status).toBe("saved"));
+  });
 
-      const { result } = renderHook(() =>
-        useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
-      );
-
-      await act(async () => {
-        await result.current.validate();
-      });
-
-      expect(mockValidate).toHaveBeenCalledOnce();
-      await waitFor(() => expect(result.current.status).toBe("saved"), { timeout: 3000 });
-    },
-    5000,
-  );
-
-  it(
-    "sets error status when validate returns errors",
-    async () => {
-      mockValidate.mockResolvedValue({
-        data: {
-          valid: false,
-          errors: [{ path: "x", code: "E", message: "bad" }],
-        },
-      });
-
-      const { result } = renderHook(() =>
-        useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
-      );
-
-      await act(async () => {
-        await result.current.validate();
-      });
-
-      await waitFor(() => expect(result.current.status).toBe("error"), { timeout: 3000 });
-      expect(result.current.rawErrors.length).toBeGreaterThan(0);
-    },
-    5000,
-  );
+  it("sets error status when validate returns errors", async () => {
+    mockValidate.mockResolvedValue({
+      data: {
+        valid: false,
+        errors: [{ path: "x", code: "E", message: "bad" }],
+      },
+    });
+    const { result } = renderHook(() =>
+      useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
+    );
+    await act(async () => {
+      await result.current.validate();
+    });
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.rawErrors.length).toBeGreaterThan(0);
+  });
 });
 
-// ─── Branch tree conversion ───────────────────────────────────────────────────
-
 describe("useLogic — branch tree", () => {
-  it(
-    "converts a branch tree to a conditional when saving",
-    async () => {
-      const branch = newBranch();
-      branch.condition = { ...newGroup("AND"), children: [] };
-      branch.then = newLeaf("100");
-      branch.otherwise = newLeaf("0");
+  it("converts a branch tree to a conditional when saving", async () => {
+    const branch = newBranch();
+    branch.condition = { ...newGroup("AND"), children: [] };
+    branch.then = newLeaf("100");
+    branch.otherwise = newLeaf("0");
 
-      const { result } = renderHook(() =>
-        useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
-      );
+    const { result } = renderHook(() =>
+      useLogic({ definitionId: "def-1", initialRuleTree: null, variables: [] }),
+    );
 
-      act(() => {
-        result.current.setTree(branch);
-      });
+    act(() => result.current.setTree(branch));
+    await act(async () => {
+      await result.current.save();
+    });
 
-      await new Promise((r) => setTimeout(r, 700));
-      await waitFor(() => expect(mockSaveDraft).toHaveBeenCalledOnce(), { timeout: 2000 });
-
-      expect(mockSaveDraft).toHaveBeenCalledWith(
-        "def-1",
-        expect.objectContaining({
-          ruleTree: expect.objectContaining({ kind: "conditional" }),
-        }),
-      );
-    },
-    5000,
-  );
+    expect(mockSaveDraft).toHaveBeenCalledOnce();
+    expect(mockSaveDraft).toHaveBeenCalledWith(
+      "def-1",
+      expect.objectContaining({
+        ruleTree: expect.objectContaining({ kind: "conditional" }),
+      }),
+    );
+  });
 });

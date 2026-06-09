@@ -3,7 +3,7 @@
 // RuleDetail — header strip + 4-tab shell.
 // Breadcrumb → All rules, title, Saved badge, Pixel Tabs, body container.
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Icon, Tabs } from "@/ds";
 import type { TabItem } from "@/ds";
@@ -24,6 +24,11 @@ export function RuleDetail({ initial }: RuleDetailProps) {
   const [variableCount, setVariableCount] = useState<number | undefined>(
     rule.variables?.length || undefined,
   );
+
+  // Stable callback so TabVariables' effect dep doesn't refire every render.
+  const handleVariablesChanged = useCallback((count: number) => {
+    setVariableCount(count || undefined);
+  }, []);
 
   const tabs: TabItem[] = [
     { id: "info", label: "Rule info" },
@@ -150,7 +155,7 @@ export function RuleDetail({ initial }: RuleDetailProps) {
           {activeTab === "variables" && (
             <TabVariables
               definitionId={rule.id}
-              onVariablesChanged={(count) => setVariableCount(count || undefined)}
+              onVariablesChanged={handleVariablesChanged}
             />
           )}
           {activeTab === "logic" && <TabLogic rule={rule} />}

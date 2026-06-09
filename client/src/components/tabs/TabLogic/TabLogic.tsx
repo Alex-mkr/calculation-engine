@@ -1,7 +1,8 @@
 "use client";
 
 // TabLogic — Logic setup tab. Delegates to RootNode for the tree UI and
-// owns the useLogic hook that handles auto-save + error propagation.
+// owns the useLogic hook. The user must click Save explicitly — no save on
+// change — so a half-typed formula can never be sent to the backend.
 
 import { Banner, Button } from "@/ds";
 import { useLogic } from "./useLogic";
@@ -43,7 +44,7 @@ export function TabLogic({ rule }: TabLogicProps) {
     return rule.ruleTree ?? null;
   }, [rule]);
 
-  const { tree, status, errorByNodeId, rawErrors, setTree, validate } =
+  const { tree, status, dirty, errorByNodeId, rawErrors, setTree, save, validate } =
     useLogic({
       definitionId: rule.id,
       initialRuleTree: ruleTree,
@@ -80,7 +81,7 @@ export function TabLogic({ rule }: TabLogicProps) {
           </span>
         </div>
 
-        {/* Save status indicator */}
+        {/* Status indicator + Save/Validate actions */}
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
           {status === "saving" && (
             <span
@@ -91,7 +92,7 @@ export function TabLogic({ rule }: TabLogicProps) {
               Saving…
             </span>
           )}
-          {status === "saved" && (
+          {status === "saved" && !dirty && (
             <span
               className="pxl-label-sm-semibold"
               style={{ color: "var(--pxl-text-success)" }}
@@ -109,12 +110,31 @@ export function TabLogic({ rule }: TabLogicProps) {
               Save failed
             </span>
           )}
+          {dirty && status !== "saving" && (
+            <span
+              className="pxl-label-sm-semibold"
+              style={{ color: "var(--pxl-text-warning, var(--pxl-text-secondary))" }}
+              data-testid="logic-dirty-indicator"
+            >
+              Unsaved changes
+            </span>
+          )}
           <Button
             variant="secondary"
             size="sm"
             onClick={() => void validate()}
+            data-testid="logic-validate-btn"
           >
             Validate
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => void save()}
+            disabled={!dirty || status === "saving"}
+            data-testid="logic-save-btn"
+          >
+            Save
           </Button>
         </div>
       </div>

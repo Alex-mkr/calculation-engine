@@ -44,13 +44,23 @@ type VariableResponse struct {
 	IsEnum      bool             `json:"isEnum"`
 	Options     []OptionResponse `json:"options"`
 	Elements    []string         `json:"elements"`
-	CreatedAt   string           `json:"createdAt"`
+	// Fields is populated only for record_list variables — empty otherwise.
+	// The Evaluate tab uses it to drive the per-cell input row + numeric
+	// coercion of float fields before POST /evaluate-preview.
+	Fields    []FieldResponse `json:"fields"`
+	CreatedAt string          `json:"createdAt"`
 }
 
 // OptionResponse mirrors validator.OptionDTO on the wire.
 type OptionResponse struct {
 	Key   string          `json:"key"`
 	Value json.RawMessage `json:"value"`
+}
+
+// FieldResponse mirrors validator.FieldDTO / domain.RecordField on the wire.
+type FieldResponse struct {
+	Key  string         `json:"key"`
+	Type domain.VarType `json:"type"`
 }
 
 // ListVariablesResponse is the wrapper for GET /definitions/{defId}/variables.
@@ -183,7 +193,17 @@ func (h *VariablesHandler) create(w http.ResponseWriter, r *http.Request) {
 		api.WriteInternal(w, err)
 		return
 	}
+	resp.Fields = fieldsFromDTO(req.Fields)
 	api.WriteJSON(w, http.StatusCreated, resp)
+}
+
+// fieldsFromDTO converts validator's []FieldDTO into the wire []FieldResponse.
+func fieldsFromDTO(in []validator.FieldDTO) []FieldResponse {
+	out := make([]FieldResponse, len(in))
+	for i, f := range in {
+		out[i] = FieldResponse{Key: f.Key, Type: f.Type}
+	}
+	return out
 }
 
 // ─── decoding helpers ───────────────────────────────────────────────────────

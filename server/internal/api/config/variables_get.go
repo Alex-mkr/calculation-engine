@@ -9,6 +9,7 @@ import (
 
 	"github.com/mekari/calculation-engine/server/internal/api"
 	"github.com/mekari/calculation-engine/server/internal/db/gen"
+	"github.com/mekari/calculation-engine/server/internal/domain"
 )
 
 func (h *VariablesHandler) list(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +55,19 @@ func (h *VariablesHandler) list(w http.ResponseWriter, r *http.Request) {
 		key := uuidString(opt.VariableID)
 		byID[key] = append(byID[key], opt)
 	}
+	// Bulk-fetch record fields so record_list variables come back with their
+	// declared field schema — the Evaluate tab needs this to build the
+	// RecordListInput cells and coerce float values before POST.
+	allFields, err := h.DB.Q.ListRecordFieldsForVariables(r.Context(), ids)
+	if err != nil {
+		api.WriteInternal(w, err)
+		return
+	}
+	fieldsByID := make(map[string][]gen.VariableRecordField, len(rows))
+	for _, f := range allFields {
+		key := uuidString(f.VariableID)
+		fieldsByID[key] = append(fieldsByID[key], f)
+	}
 
 	for _, row := range rows {
 		opts := byID[uuidString(row.ID)]
@@ -62,9 +76,19 @@ func (h *VariablesHandler) list(w http.ResponseWriter, r *http.Request) {
 			api.WriteInternal(w, err)
 			return
 		}
+		resp.Fields = fieldsFromRows(fieldsByID[uuidString(row.ID)])
 		out.Variables = append(out.Variables, resp)
 	}
 	api.WriteJSON(w, http.StatusOK, out)
+}
+
+// fieldsFromRows converts sqlc record-field rows into the wire shape.
+func fieldsFromRows(in []gen.VariableRecordField) []FieldResponse {
+	out := make([]FieldResponse, len(in))
+	for i, f := range in {
+		out[i] = FieldResponse{Key: f.FieldKey, Type: domain.VarType(f.FieldType)}
+	}
+	return out
 }
 
 func (h *VariablesHandler) get(w http.ResponseWriter, r *http.Request) {
@@ -93,10 +117,16 @@ func (h *VariablesHandler) get(w http.ResponseWriter, r *http.Request) {
 		api.WriteInternal(w, err)
 		return
 	}
+	fields, err := h.DB.Q.ListRecordFieldsForVariable(r.Context(), row.ID)
+	if err != nil {
+		api.WriteInternal(w, err)
+		return
+	}
 	resp, err := buildVarResponseFromGetRow(row, opts)
 	if err != nil {
 		api.WriteInternal(w, err)
 		return
 	}
+	resp.Fields = fieldsFromRows(fields)
 	api.WriteJSON(w, http.StatusOK, resp)
 }
