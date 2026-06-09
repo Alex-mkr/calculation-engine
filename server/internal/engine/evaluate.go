@@ -1153,28 +1153,52 @@ func coerceRecordList(raw any, vd domain.VariableDef, key string) ([]map[string]
 	if err != nil {
 		return nil, err
 	}
-	// Coerce float fields within each record.
+	// Coerce each record's fields against the declared schema in vd.Fields.
+	// Fields declared in vd.Fields are typed; any field NOT in the declared
+	// schema is left as-is (forward-compat with payloads that carry extra
+	// data — the aggregator simply won't reference it).
+	declaredType := make(map[string]domain.VarType, len(vd.Fields))
+	for _, f := range vd.Fields {
+		declaredType[f.Key] = f.Type
+	}
 	result := make([]map[string]any, len(recs))
 	for i, rec := range recs {
 		coerced := make(map[string]any, len(rec))
 		for k, v := range rec {
-			// Find the field definition.
-			fieldType := domain.VarTypeString // default
-			for _, f := range vd.Fields {
-				if f.Key == k {
-					fieldType = f.Type
-					break
-				}
+			ft, ok := declaredType[k]
+			if !ok {
+				// Undeclared field — pass through verbatim.
+				coerced[k] = v
+				continue
 			}
-			if fieldType == domain.VarTypeFloat {
+			switch ft {
+			case domain.VarTypeFloat:
 				d, err := toDecimal(v)
 				if err != nil {
-					// If the value is already a string, keep it (e.g., category field)
-					coerced[k] = v
-					continue
+					return nil, &EngineError{
+						Code: "TYPE_MISMATCH",
+						Message: fmt.Sprintf(
+							"variable %q: record[%d].%s is declared float but the supplied value %v (%T) is not numeric",
+							key, i, k, v, v,
+						),
+					}
 				}
 				coerced[k] = d
-			} else {
+			case domain.VarTypeString:
+				s, ok := v.(string)
+				if !ok {
+					return nil, &EngineError{
+						Code: "TYPE_MISMATCH",
+						Message: fmt.Sprintf(
+							"variable %q: record[%d].%s is declared string but the supplied value %v (%T) is not a string",
+							key, i, k, v, v,
+						),
+					}
+				}
+				coerced[k] = s
+			default:
+				// Other types not declared as legal record fields by SPEC §7.4,
+				// but tolerate them by passing through if the validator allows.
 				coerced[k] = v
 			}
 		}
@@ -1206,45 +1230,28 @@ func resolveEnumValue(raw any, vd domain.VariableDef, key string) (any, error) {
 	}
 }
 
+// optionValuesEqual matches a candidate value `a` against an enum option's
+// declared value `b`. Two cases qualify as a match:
+//
+//  1. Both sides are strings and bytewise equal — used for enum_string.
+//  2. Both sides parse as decimals and are numerically equal — used for
+//     enum_float, including the common case where the caller serialised the
+//     value as a string ("130") instead of a JSON number.
+//
+// We *do not* match a numeric `a` against a string `b` unless `b` is itself a
+// numeric string; that's covered by case 2 because toDecimal accepts strings.
 func optionValuesEqual(a, b any) bool {
-	switch av := a.(type) {
-	case string:
-		bv, ok := b.(string)
-		return ok && av == bv
-	case float64:
-		switch bv := b.(type) {
-		case float64:
-			return av == bv
-		case int:
-			return av == float64(bv)
-		case int64:
-			return av == float64(bv)
+	// Case 1: both strings → exact string match.
+	if aStr, aIsStr := a.(string); aIsStr {
+		if bStr, bIsStr := b.(string); bIsStr {
+			return aStr == bStr
 		}
-	case int:
-		switch bv := b.(type) {
-		case int:
-			return av == bv
-		case float64:
-			return float64(av) == bv
-		case int64:
-			return int64(av) == bv
-		}
-	case int64:
-		switch bv := b.(type) {
-		case int64:
-			return av == bv
-		case float64:
-			return float64(av) == bv
-		case int:
-			return av == int64(bv)
-		}
-	case decimal.Decimal:
-		bd, err := toDecimal(b)
-		if err == nil {
-			return av.Equal(bd)
-		}
+		// `a` is a string but `b` isn't — fall through to numeric coercion
+		// so "130" can match float64(130) for enum_float convenience.
 	}
-	// Numeric comparison via decimal (handles mixed int/float64/decimal)
+
+	// Case 2: numeric comparison via decimal. Handles mixed
+	// int/int64/float64/decimal and numeric strings on either side.
 	ad, err1 := toDecimal(a)
 	bd, err2 := toDecimal(b)
 	if err1 == nil && err2 == nil {

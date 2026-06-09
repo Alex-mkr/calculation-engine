@@ -9,9 +9,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/mekari/calculation-engine/server/internal/api"
 	"github.com/mekari/calculation-engine/server/internal/api/integration"
 )
 
@@ -19,7 +21,9 @@ import (
 
 func newIntegrationServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	r := integration.NewRouter(testEnv.database)
+	r := chi.NewRouter()
+	r.Use(api.MaxBytesMiddleware(api.DefaultMaxBodyBytes))
+	r.Mount("/", integration.NewRouter(testEnv.database))
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return srv
@@ -1373,6 +1377,152 @@ func TestDefinitions_EvaluatePreview(t *testing.T) {
 		// Draft formula is {x}*100 = 200, not published value 10.
 		assert.Equal(t, "200.00", d["value"])
 	})
+}
+
+// ─── Regression tests for the backend audit ──────────────────────────────────
+
+// TestIntegrationAPI_ListDedup covers a bug where a rule with multiple
+// published versions appeared more than once in GET /v1/integration/rules.
+// The list query now uses DISTINCT ON (definition_id) so each rule appears
+// exactly once, with the highest version number.
+func TestIntegrationAPI_ListDedup(t *testing.T) {
+	defer truncate(t)
+
+	cfgSrv := newServer(t)
+	intSrv := newIntegrationServer(t)
+
+	defID := createDefinition(t, cfgSrv, "", "dedup_rule", "Dedup Rule")
+	// Three publishes → three published versions for the same definition.
+	for _, expr := range []string{"1", "2", "3"} {
+		saveAndPublishDraft(t, cfgSrv, "", defID, simpleFormulaTree(expr), nil)
+	}
+
+	resp := doRequest(t, intSrv, http.MethodGet, "/rules", "", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var list map[string]any
+	require.NoError(t, json.Unmarshal(resp.Body, &list))
+	rules, _ := list["rules"].([]any)
+	require.Len(t, rules, 1, "expected exactly one row per definition, got %d", len(rules))
+	row := rules[0].(map[string]any)
+	assert.Equal(t, "dedup_rule", row["key"])
+	assert.Equal(t, float64(3), row["version"], "version should be the latest, not an earlier one")
+}
+
+// TestConfigAPI_BodyTooLarge covers the body-size cap enforced by
+// api.MaxBytesMiddleware. A 2 MiB body should be rejected before the handler
+// even gets to decode it.
+func TestConfigAPI_BodyTooLarge(t *testing.T) {
+	defer truncate(t)
+	srv := newServer(t)
+
+	// Build a JSON body well over the 1 MiB cap.
+	pad := make([]byte, 2*1024*1024)
+	for i := range pad {
+		pad[i] = 'a'
+	}
+	body := map[string]any{
+		"key":         "huge",
+		"name":        "huge",
+		"description": string(pad),
+	}
+	resp := doRequest(t, srv, http.MethodPost, "/definitions", "", body)
+	assert.NotEqual(t, http.StatusCreated, resp.StatusCode,
+		"oversize body must not succeed; got status=%d body=%s", resp.StatusCode, resp.bodyString())
+	// http.MaxBytesReader trips the decoder, so the handler reports 400
+	// INVALID_JSON. Either way we just need it to be a 4xx, not a 201.
+	assert.GreaterOrEqual(t, resp.StatusCode, 400)
+	assert.Less(t, resp.StatusCode, 500)
+}
+
+// TestIntegrationAPI_EnumFloatStringCoercion covers a bug where an enum_float
+// variable rejected a numeric value supplied as a string (common with HTML
+// form clients). The engine now accepts both forms.
+func TestIntegrationAPI_EnumFloatStringCoercion(t *testing.T) {
+	defer truncate(t)
+
+	cfgSrv := newServer(t)
+	intSrv := newIntegrationServer(t)
+
+	defID := createDefinition(t, cfgSrv, "", "enum_float_coerce", "Enum Float Coerce")
+	createVariableFor(t, cfgSrv, defID, map[string]any{
+		"key":      "region",
+		"name":     "Region",
+		"type":     "float",
+		"required": true,
+		"isEnum":   true,
+		"options": []map[string]any{
+			{"key": "Metro", "value": 130},
+			{"key": "Urban", "value": 110},
+		},
+	})
+	saveAndPublishDraft(t, cfgSrv, "", defID, simpleFormulaTree("{region}"), nil)
+
+	for _, tc := range []struct {
+		name      string
+		raw       any
+		expected  string
+	}{
+		{"number", 130.0, "130.00"},
+		{"numeric string", "130", "130.00"},
+		{"option key (label)", "Metro", "130.00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := doRequest(t, intSrv, http.MethodPost,
+				"/rules/enum_float_coerce/evaluate", "",
+				map[string]any{"variables": map[string]any{"region": tc.raw}})
+			require.Equal(t, http.StatusOK, resp.StatusCode, "body=%s", resp.bodyString())
+			out := decodeJSON(t, resp)
+			assert.Equal(t, tc.expected, out["value"])
+		})
+	}
+
+	t.Run("value not in enum still rejected", func(t *testing.T) {
+		resp := doRequest(t, intSrv, http.MethodPost,
+			"/rules/enum_float_coerce/evaluate", "",
+			map[string]any{"variables": map[string]any{"region": "999"}})
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+		inner := decodeJSON(t, resp)["error"].(map[string]any)
+		assert.Equal(t, "ENUM_VALUE_NOT_FOUND", inner["code"])
+	})
+}
+
+// TestIntegrationAPI_RecordListBadFieldType covers a bug where a non-numeric
+// value supplied for a declared float record-field was silently kept as-is
+// and then failed deep in the aggregator with a confusing message. The
+// coercion layer now rejects it up front with a field-anchored message.
+func TestIntegrationAPI_RecordListBadFieldType(t *testing.T) {
+	defer truncate(t)
+
+	cfgSrv := newServer(t)
+	intSrv := newIntegrationServer(t)
+
+	defID := createDefinition(t, cfgSrv, "", "rl_bad_field", "RL Bad Field")
+	createVariableFor(t, cfgSrv, defID, map[string]any{
+		"key":      "expenses",
+		"name":     "expenses",
+		"type":     "record_list",
+		"required": true,
+		"fields": []map[string]any{
+			{"key": "amount", "type": "float"},
+			{"key": "status", "type": "string"},
+		},
+	})
+	saveAndPublishDraft(t, cfgSrv, "", defID,
+		simpleFormulaTree(`SUMIFS({expenses}, #.amount, #.status == "approved")`),
+		nil)
+
+	resp := doRequest(t, intSrv, http.MethodPost,
+		"/rules/rl_bad_field/evaluate", "",
+		map[string]any{"variables": map[string]any{
+			"expenses": []map[string]any{
+				{"amount": "not a number", "status": "approved"},
+			},
+		}})
+	require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode, "body=%s", resp.bodyString())
+	inner := decodeJSON(t, resp)["error"].(map[string]any)
+	assert.Equal(t, "TYPE_MISMATCH", inner["code"])
+	msg, _ := inner["message"].(string)
+	assert.Contains(t, msg, "record[0].amount")
 }
 
 // suppress unused import warning from fmt.

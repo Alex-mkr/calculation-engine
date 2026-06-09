@@ -91,12 +91,16 @@ FROM definition_version
 WHERE definition_id = $1;
 
 -- name: ListPublishedRules :many
--- Used by the Integration API list endpoint.
-SELECT d.key, d.name, d.description, d.company_id, dv.version, dv.id AS version_id, d.id AS def_id
+-- Used by the Integration API list endpoint. Returns ONE row per definition
+-- (the latest published version), even when a rule has multiple published
+-- versions in its history. DISTINCT ON keeps the highest-version row.
+SELECT DISTINCT ON (d.id)
+       d.key, d.name, d.description, d.company_id,
+       dv.version, dv.id AS version_id, d.id AS def_id
 FROM definition d
 JOIN definition_version dv ON dv.definition_id = d.id
 WHERE dv.status = 'published'
-ORDER BY dv.version DESC;
+ORDER BY d.id, dv.version DESC;
 
 -- name: GetLatestPublishedByKey :one
 -- Returns both definition + version for the Integration API get/evaluate.

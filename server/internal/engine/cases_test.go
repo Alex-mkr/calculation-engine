@@ -1226,6 +1226,117 @@ func TestOptionalVariableDefault(t *testing.T) {
 	assert.Equal(t, "100.00", got.StringFixed(2))
 }
 
+// ─── Bug-fix regression tests ────────────────────────────────────────────────
+
+// TestEnumFloat_StringValue covers a bug where a numeric enum (declared
+// `type: float, isEnum: true`) rejected a payload value sent as a string
+// ("130" instead of 130). Real-world clients commonly serialise numeric
+// inputs as strings (HTML forms, REST clients), and the spec calls for
+// coercion to the registry type — so the engine must accept either form.
+func TestEnumFloat_StringValue(t *testing.T) {
+	reg := map[string]domain.VariableDef{
+		"region": {
+			Key:    "region",
+			Type:   domain.VarTypeFloat,
+			IsEnum: true,
+			Options: []domain.EnumOption{
+				{Key: "Metro", Value: float64(130)},
+				{Key: "Urban", Value: float64(110)},
+			},
+			Required: true,
+		},
+	}
+
+	for _, tc := range []struct {
+		name string
+		raw  any
+		want string
+	}{
+		{"as number", float64(130), "130"},
+		{"as numeric string", "130", "130"},
+		{"as option key", "Metro", "130"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			coerced, err := engine.CoerceVars(map[string]any{"region": tc.raw}, reg)
+			require.NoError(t, err)
+			got, ok := coerced["region"].(decimal.Decimal)
+			require.True(t, ok, "expected decimal.Decimal, got %T", coerced["region"])
+			assertDecEqualDirect(t, dec(tc.want), got, tc.name)
+		})
+	}
+
+	t.Run("value not in enum still rejected", func(t *testing.T) {
+		_, err := engine.CoerceVars(map[string]any{"region": "999"}, reg)
+		require.Error(t, err)
+		ee, ok := err.(*engine.EngineError)
+		require.True(t, ok)
+		assert.Equal(t, "ENUM_VALUE_NOT_FOUND", ee.Code)
+	})
+}
+
+// TestRecordList_FloatFieldTypeMismatch covers a bug where supplying a
+// non-numeric string for a declared float field silently passed through and
+// then failed deep inside the aggregator with a confusing TYPE_MISMATCH at
+// formula-evaluation time. The coercion layer now rejects it up front with a
+// clear, field-anchored message.
+func TestRecordList_FloatFieldTypeMismatch(t *testing.T) {
+	reg := map[string]domain.VariableDef{
+		"expenses": {
+			Key:  "expenses",
+			Type: domain.VarTypeRecordList,
+			Fields: []domain.RecordField{
+				{Key: "amount", Type: domain.VarTypeFloat},
+				{Key: "status", Type: domain.VarTypeString},
+			},
+			Required: true,
+		},
+	}
+
+	t.Run("string in float field → TYPE_MISMATCH at coerce", func(t *testing.T) {
+		_, err := engine.CoerceVars(map[string]any{
+			"expenses": []any{
+				map[string]any{"amount": "not a number", "status": "approved"},
+			},
+		}, reg)
+		require.Error(t, err)
+		ee, ok := err.(*engine.EngineError)
+		require.True(t, ok, "expected EngineError, got %T", err)
+		assert.Equal(t, "TYPE_MISMATCH", ee.Code)
+		assert.Contains(t, ee.Message, "record[0].amount")
+	})
+
+	t.Run("numeric string in float field is accepted (coerces)", func(t *testing.T) {
+		_, err := engine.CoerceVars(map[string]any{
+			"expenses": []any{
+				map[string]any{"amount": "100", "status": "approved"},
+			},
+		}, reg)
+		require.NoError(t, err)
+	})
+
+	t.Run("number in string field → TYPE_MISMATCH at coerce", func(t *testing.T) {
+		_, err := engine.CoerceVars(map[string]any{
+			"expenses": []any{
+				map[string]any{"amount": 100.0, "status": 42},
+			},
+		}, reg)
+		require.Error(t, err)
+		ee, ok := err.(*engine.EngineError)
+		require.True(t, ok)
+		assert.Equal(t, "TYPE_MISMATCH", ee.Code)
+		assert.Contains(t, ee.Message, "record[0].status")
+	})
+
+	t.Run("undeclared field passes through (no schema error)", func(t *testing.T) {
+		_, err := engine.CoerceVars(map[string]any{
+			"expenses": []any{
+				map[string]any{"amount": 100.0, "status": "approved", "extra": "ok"},
+			},
+		}, reg)
+		require.NoError(t, err)
+	})
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 func strPtr(s string) *string { return &s }

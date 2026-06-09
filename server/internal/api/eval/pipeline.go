@@ -96,13 +96,22 @@ func Run(
 			return nil, false
 		}
 		// Merge case-type values into payload (payload overrides case-type values).
+		// A failed JSON unmarshal here means the case-type row is corrupt — fail
+		// loudly so the operator can fix it, rather than evaluating with stale
+		// or missing master-data values.
 		for _, ctv := range ctVals {
-			if _, already := req.Variables[ctv.VarKey]; !already {
-				var decoded any
-				if err := json.Unmarshal(ctv.Value, &decoded); err == nil {
-					req.Variables[ctv.VarKey] = decoded
-				}
+			if _, already := req.Variables[ctv.VarKey]; already {
+				continue
 			}
+			var decoded any
+			if err := json.Unmarshal(ctv.Value, &decoded); err != nil {
+				api.WriteError(w, http.StatusUnprocessableEntity, "CORRUPT_CASE_TYPE_VALUE",
+					fmt.Sprintf("case type %q value for %q is not valid JSON: %v",
+						req.CaseType, ctv.VarKey, err),
+					nil)
+				return nil, false
+			}
+			req.Variables[ctv.VarKey] = decoded
 		}
 	}
 
@@ -117,10 +126,18 @@ func Run(
 		return nil, false
 	}
 
-	// Parse the rule tree.
+	// Parse the rule tree. An empty/corrupt rule_tree column shouldn't 500 —
+	// surface it as 422 INVALID_RULE_TREE so the caller sees a structured
+	// error instead of a generic internal-server-error.
+	if len(src.RuleTree) == 0 || string(src.RuleTree) == "null" || string(src.RuleTree) == "{}" {
+		api.WriteError(w, http.StatusUnprocessableEntity, "INVALID_RULE_TREE",
+			"the rule has no body — save a formula before evaluating", nil)
+		return nil, false
+	}
 	var rootNode domain.RuleNode
 	if err := json.Unmarshal(src.RuleTree, &rootNode); err != nil {
-		api.WriteInternal(w, err)
+		api.WriteError(w, http.StatusUnprocessableEntity, "INVALID_RULE_TREE",
+			fmt.Sprintf("stored rule tree is not valid JSON: %v", err), nil)
 		return nil, false
 	}
 

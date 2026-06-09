@@ -65,7 +65,9 @@ type Querier interface {
 	ListOptionsForVariable(ctx context.Context, variableID pgtype.UUID) ([]VariableOption, error)
 	// Bulk fetch options for many variables in one round trip.
 	ListOptionsForVariables(ctx context.Context, variableIds []pgtype.UUID) ([]VariableOption, error)
-	// Used by the Integration API list endpoint.
+	// Used by the Integration API list endpoint. Returns ONE row per definition
+	// (the latest published version), even when a rule has multiple published
+	// versions in its history. DISTINCT ON keeps the highest-version row.
 	ListPublishedRules(ctx context.Context) ([]ListPublishedRulesRow, error)
 	ListRecordFieldsForVariable(ctx context.Context, variableID pgtype.UUID) ([]VariableRecordField, error)
 	// Bulk fetch record fields for many variables in one round trip.

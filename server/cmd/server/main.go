@@ -23,6 +23,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/mekari/calculation-engine/server/internal/api"
 	"github.com/mekari/calculation-engine/server/internal/api/config"
 	"github.com/mekari/calculation-engine/server/internal/api/integration"
 	appconfig "github.com/mekari/calculation-engine/server/internal/config"
@@ -63,6 +64,11 @@ func run() error {
 	r.Use(utils.SlogRequestLogger(logger))
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(cfg.HTTPRequestTimeout))
+	// Cap request bodies so a malformed client can't exhaust memory by sending
+	// a multi-gigabyte payload. The cap (1 MiB) is generous: a rule tree, a
+	// variable set, and a record_list payload comfortably fit; anything larger
+	// is almost certainly an attack or a misconfiguration.
+	r.Use(api.MaxBytesMiddleware(api.DefaultMaxBodyBytes))
 
 	// Liveness: process-up only. No external dependencies — answers true even
 	// when Postgres is down (orchestrator uses readiness for traffic gating).

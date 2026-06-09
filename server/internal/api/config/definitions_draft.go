@@ -65,49 +65,77 @@ func (h *DefinitionsHandler) updateDraft(w http.ResponseWriter, r *http.Request)
 
 	referencedVars := validator.ExtractReferencedVars(&rootNode)
 
-	tx, err := h.DB.Pool.Begin(r.Context())
-	if err != nil {
-		api.WriteInternal(w, err)
-		return
-	}
-	defer func() { _ = tx.Rollback(r.Context()) }()
-	qtx := h.DB.Q.WithTx(tx)
-
-	draftVer, err := qtx.GetDraftVersion(r.Context(), def.ID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		nextVer, err2 := qtx.GetNextVersionNumber(r.Context(), def.ID)
-		if err2 != nil {
-			api.WriteInternal(w, err2)
-			return
-		}
-		draftVer, err = qtx.CreateDraftVersion(r.Context(), gen.CreateDraftVersionParams{
-			DefinitionID:   def.ID,
-			Version:        nextVer,
-			RuleTree:       req.RuleTree,
-			ReferencedVars: referencedVars,
-		})
+	// Two concurrent PUT /draft calls can both observe ErrNoRows from
+	// GetDraftVersion and race to INSERT the row. The partial-unique-index on
+	// (definition_id) WHERE status='draft' guarantees only one INSERT wins;
+	// the loser comes back with 23505. We retry once: on conflict, re-read the
+	// (now-existing) draft and UPDATE it instead. This converts the race into a
+	// "last-write-wins" semantic — the same as two sequential PUTs.
+	const maxAttempts = 2
+	var draftVer gen.DefinitionVersion
+	var saveErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		tx, err := h.DB.Pool.Begin(r.Context())
 		if err != nil {
 			api.WriteInternal(w, err)
 			return
 		}
-	} else if err != nil {
-		api.WriteInternal(w, err)
-		return
-	} else {
-		draftVer, err = qtx.UpdateDraftRuleTree(r.Context(), gen.UpdateDraftRuleTreeParams{
-			ID:             draftVer.ID,
-			RuleTree:       req.RuleTree,
-			ReferencedVars: referencedVars,
-		})
-		if err != nil {
+		commit := false
+		defer func(tx pgx.Tx, committed *bool) {
+			if !*committed {
+				_ = tx.Rollback(r.Context())
+			}
+		}(tx, &commit)
+		qtx := h.DB.Q.WithTx(tx)
+
+		var existing gen.DefinitionVersion
+		existing, err = qtx.GetDraftVersion(r.Context(), def.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			nextVer, err2 := qtx.GetNextVersionNumber(r.Context(), def.ID)
+			if err2 != nil {
+				api.WriteInternal(w, err2)
+				return
+			}
+			draftVer, saveErr = qtx.CreateDraftVersion(r.Context(), gen.CreateDraftVersionParams{
+				DefinitionID:   def.ID,
+				Version:        nextVer,
+				RuleTree:       req.RuleTree,
+				ReferencedVars: referencedVars,
+			})
+			if saveErr != nil {
+				if isUniqueViolation(saveErr) && attempt < maxAttempts {
+					// Another writer beat us to creating the draft. Retry to
+					// take the UPDATE path on the next iteration.
+					continue
+				}
+				api.WriteInternal(w, saveErr)
+				return
+			}
+		} else if err != nil {
+			api.WriteInternal(w, err)
+			return
+		} else {
+			draftVer, saveErr = qtx.UpdateDraftRuleTree(r.Context(), gen.UpdateDraftRuleTreeParams{
+				ID:             existing.ID,
+				RuleTree:       req.RuleTree,
+				ReferencedVars: referencedVars,
+			})
+			if saveErr != nil {
+				api.WriteInternal(w, saveErr)
+				return
+			}
+		}
+
+		if err := tx.Commit(r.Context()); err != nil {
+			if isUniqueViolation(err) && attempt < maxAttempts {
+				// Race lost on commit — retry as UPDATE.
+				continue
+			}
 			api.WriteInternal(w, err)
 			return
 		}
-	}
-
-	if err := tx.Commit(r.Context()); err != nil {
-		api.WriteInternal(w, err)
-		return
+		commit = true
+		break
 	}
 
 	api.WriteJSON(w, http.StatusOK, versionToResponse(draftVer))

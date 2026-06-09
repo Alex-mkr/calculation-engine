@@ -330,11 +330,13 @@ func (q *Queries) ListDefinitions(ctx context.Context) ([]ListDefinitionsRow, er
 }
 
 const listPublishedRules = `-- name: ListPublishedRules :many
-SELECT d.key, d.name, d.description, d.company_id, dv.version, dv.id AS version_id, d.id AS def_id
+SELECT DISTINCT ON (d.id)
+       d.key, d.name, d.description, d.company_id,
+       dv.version, dv.id AS version_id, d.id AS def_id
 FROM definition d
 JOIN definition_version dv ON dv.definition_id = d.id
 WHERE dv.status = 'published'
-ORDER BY dv.version DESC
+ORDER BY d.id, dv.version DESC
 `
 
 type ListPublishedRulesRow struct {
@@ -347,7 +349,9 @@ type ListPublishedRulesRow struct {
 	DefID       pgtype.UUID `json:"def_id"`
 }
 
-// Used by the Integration API list endpoint.
+// Used by the Integration API list endpoint. Returns ONE row per definition
+// (the latest published version), even when a rule has multiple published
+// versions in its history. DISTINCT ON keeps the highest-version row.
 func (q *Queries) ListPublishedRules(ctx context.Context) ([]ListPublishedRulesRow, error) {
 	rows, err := q.db.Query(ctx, listPublishedRules)
 	if err != nil {

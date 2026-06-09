@@ -12,18 +12,24 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/mekari/calculation-engine/server/internal/api"
 	configapi "github.com/mekari/calculation-engine/server/internal/api/config"
 )
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
 // newServer returns an httptest.Server wrapping the Configuration API router.
+// The body-size middleware (api.MaxBytesMiddleware) is applied here so
+// integration tests exercise the same caps as production.
 func newServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	r := configapi.NewRouter(configapi.Deps{DB: testEnv.database})
+	r := chi.NewRouter()
+	r.Use(api.MaxBytesMiddleware(api.DefaultMaxBodyBytes))
+	r.Mount("/", configapi.NewRouter(configapi.Deps{DB: testEnv.database}))
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return srv
