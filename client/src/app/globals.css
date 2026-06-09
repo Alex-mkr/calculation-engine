@@ -1,26 +1,67 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* ── Global resets matching the Mekari Pixel mockup ── */
+html,
+body {
+  height: 100%;
+  background: var(--pxl-surface-subtle);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+#__next {
+  min-height: 100%;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+/* ── Scrollbar polish ── */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-gray-neutral300, #cbd5e1);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-gray-neutral400, #94a3b8);
+  background-clip: content-box;
+}
+
+/* ── Animations ── */
+.ce-fadein {
+  animation: ce-fadein 0.24s var(--pxl-ease-standard, ease) both;
+}
+@keyframes ce-fadein {
+  from {
+    transform: translateY(5px);
+  }
+  to {
+    transform: none;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+.ce-pop {
+  animation: ce-pop 0.2s var(--pxl-ease-emphasized, ease) both;
+}
+@keyframes ce-pop {
+  from {
+    transform: scale(0.98);
+  }
+  to {
+    transform: none;
+  }
+}
+
+/* ── Utility classes used by components ── */
+.ce-row-hover:hover {
+  background: var(--color-background-neutral-hovered, #f8fafc);
+}
+
+.ce-mono {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.ce-formula-box:focus-within {
+  border-color: var(--pxl-border-focused);
+  box-shadow: var(--pxl-shadow-focus);
 }

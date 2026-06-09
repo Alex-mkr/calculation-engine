@@ -1,64 +1,68 @@
 "use client";
 
-// Root layout — purely client-rendered. The shell renders `null` during SSR
-// and on the first client paint, then swaps to the real chrome after the
-// `mounted` flag flips in `useEffect`. This guarantees the SSR and CSR
-// markup are identical (both render the empty shell) so no hydration
-// mismatch is possible — see CLAUDE.md §3 ("Next.js is used as a SPA
-// framework") and client/AGENTS.md.
+// Root layout — pure client-side SPA (CLAUDE.md §3 / AGENTS.md).
+//
+// Loading the Mekari Pixel DS:
+//   1. The token CSS files are linked via <link> tags in <head>. The
+//      @next/next/no-css-tags rule fires for these; they are suppressed below
+//      because (a) this layout is "use client" so next/font is not applicable,
+//      and (b) the Pixel DS is a vendored external bundle — not a project CSS
+//      import — so the normal CSS Module / global import path does not apply.
+//
+//   2. React and ReactDOM are exposed on `window` via a useEffect so the Pixel
+//      DS UMD bundle can resolve its peer dependencies.
+//
+//   3. The DS bundle loads via <Script strategy="afterInteractive">.
+//      afterInteractive fires after Next.js hydration, so window.React is
+//      already defined when the bundle executes.
+//      See: client/node_modules/next/dist/docs/.../script.md
+//
+//   4. Components guard with usePixelReady() from @/ds, which polls until
+//      window.MekariPixelDesignSystem_513218 is defined.
+//
+// No `metadata` export — "use client" layouts cannot export metadata (AGENTS.md).
+// Document title is set via useEffect instead.
 
-import Link from "next/link";
-import { useEffect, useState } from "react";
-
+import Script from "next/script";
+import React, { useEffect } from "react";
+import ReactDOM from "react-dom";
 import "./globals.css";
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
-  const [mounted, setMounted] = useState(false);
-
   useEffect(() => {
-    setMounted(true);
-    document.title = "Calculation Engine — authoring";
+    // Expose React on window so the Pixel DS UMD bundle can resolve its peer deps.
+    // afterInteractive scripts fire after hydration, so this effect runs first.
+    window.React = React;
+    window.ReactDOM = ReactDOM as typeof import("react-dom");
+    document.title = "Calculation Engine";
   }, []);
 
   return (
-    <html lang="en" className="h-full" suppressHydrationWarning>
-      <body
-        className="flex min-h-full flex-col bg-zinc-50 text-zinc-900 antialiased"
-        suppressHydrationWarning
-      >
-        {mounted ? (
-          <>
-            <nav
-              data-testid="app-nav"
-              className="border-b border-zinc-200 bg-white px-4 py-2 text-sm"
-            >
-              <div className="mx-auto flex max-w-5xl gap-6">
-                <Link
-                  href="/"
-                  data-testid="nav-rules"
-                  className="font-medium text-zinc-700 hover:text-zinc-900"
-                >
-                  Rules
-                </Link>
-                <Link
-                  href="/variables"
-                  data-testid="nav-variables"
-                  className="font-medium text-zinc-700 hover:text-zinc-900"
-                >
-                  Variables
-                </Link>
-                <Link
-                  href="/case-types"
-                  data-testid="nav-case-types"
-                  className="font-medium text-zinc-700 hover:text-zinc-900"
-                >
-                  Case Types
-                </Link>
-              </div>
-            </nav>
-            <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6">{children}</main>
-          </>
-        ) : null}
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* Mekari Pixel DS token CSS — order matches mockup/index.html.
+            eslint-disable-next-line is required because the DS is a vendored
+            external bundle; importing via CSS Modules is not applicable here.
+            @next/next/no-css-tags */}
+        {/* eslint-disable @next/next/no-css-tags */}
+        <link rel="stylesheet" href="/_ds/mekari-pixel/tokens/fonts.css" />
+        <link rel="stylesheet" href="/_ds/mekari-pixel/tokens/fig-tokens.css" />
+        <link rel="stylesheet" href="/_ds/mekari-pixel/tokens/semantic.css" />
+        <link rel="stylesheet" href="/_ds/mekari-pixel/tokens/typography.css" />
+        <link rel="stylesheet" href="/_ds/mekari-pixel/styles.css" />
+        {/* eslint-enable @next/next/no-css-tags */}
+      </head>
+      <body suppressHydrationWarning>
+        {children}
+        {/* Mekari Pixel DS UMD bundle.
+            afterInteractive: loads after hydration — by then the useEffect above
+            has run and window.React / window.ReactDOM are defined.
+            See: client/node_modules/next/dist/docs/.../script.md */}
+        <Script
+          id="ce-pixel-ds"
+          src="/_ds/mekari-pixel/_ds_bundle.js"
+          strategy="afterInteractive"
+        />
       </body>
     </html>
   );

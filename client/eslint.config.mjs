@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Vendored external bundles — not authored code, do not lint.
+    "public/_ds/**",
   ]),
 ]);
 

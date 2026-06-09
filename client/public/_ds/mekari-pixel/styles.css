@@ -1,0 +1,15 @@
+/* Mekari Pixel — root global stylesheet.
+   This single file is what consumers link. Everything is reached via @imports.
+   Source of truth: Mekari Pixel 2.4 Figma library. */
+
+/* 1. Fonts + family aliases (Inter from Google Fonts) */
+@import "./tokens/fonts.css";
+
+/* 2. Raw Figma variable tokens — palettes, semantic, etc. */
+@import "./tokens/fig-tokens.css";
+
+/* 3. Convenience semantic aliases (--pxl-*), radii, shadows, motion */
+@import "./tokens/semantic.css";
+
+/* 4. Typography scale + utility classes (.pxl-h1 etc.) */
+@import "./tokens/typography.css";
